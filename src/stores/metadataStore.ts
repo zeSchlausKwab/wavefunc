@@ -17,9 +17,11 @@
 
 import { create } from "zustand";
 
-import { getMetadataClient } from "../ctxcn/WavefuncMetadataServerClient";
 import { useHistoryStore } from "./historyStore";
 import { usePlayerStore } from "./playerStore";
+
+const loadMetadataClient = async () =>
+  (await import("../ctxcn/WavefuncMetadataServerClient")).getMetadataClient();
 
 export const METADATA_POLL_MS = 15000;
 
@@ -89,7 +91,8 @@ async function fetchMetadataOnce(url: string): Promise<void> {
 
   try {
     const telemetry = useMetadataStore.getState();
-    const { result: metadata } = await getMetadataClient().ExtractStreamMetadata(
+    const client = await loadMetadataClient();
+    const { result: metadata } = await client.ExtractStreamMetadata(
       url,
       telemetry._currentStationAddress && telemetry._sessionId
         ? {
@@ -119,7 +122,7 @@ async function fetchMetadataOnce(url: string): Promise<void> {
     // Failure here is non-fatal — the base metadata is already visible.
     if (normalized.artist && normalized.song) {
       try {
-        const { result: mbResults } = await getMetadataClient().SearchRecordings(
+        const { result: mbResults } = await client.SearchRecordings(
           normalized.song,
           normalized.artist
         );

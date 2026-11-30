@@ -71,7 +71,7 @@ jobs:
           PORT=3000
           DOMAIN=${DOMAIN}
           TLS_EMAIL=${TLS_EMAIL}
-          RELAY_URL=wss://${DOMAIN}/relay
+          RELAY_URL=wss://relay.${DOMAIN}
           RELAY_PORT=3334
           METADATA_SERVER_KEY=${METADATA_SERVER_KEY}
           METADATA_SERVER_PUBKEY=${METADATA_SERVER_PUBKEY}

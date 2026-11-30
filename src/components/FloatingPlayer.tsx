@@ -10,7 +10,7 @@ import { useMediaSession } from "../lib/hooks/useMediaSession";
 import { useWakeLock } from "../lib/hooks/useWakeLock";
 import { shareOrCopy } from "../lib/share";
 import { SleepTimerButton } from "./SleepTimerButton";
-import Hls from "hls.js";
+import type Hls from "hls.js";
 import { Skeleton } from "@/components/ui/skeleton";
 import { HistorySheet } from "./HistorySheet";
 import { ZapDialog } from "./ZapDialog";
@@ -363,6 +363,7 @@ export function FloatingPlayer({ searchInput, setSearchInput, onSearch }: Floati
               station={sheetStation}
               focusCommentForm={sheetFocusComment}
               onCommentFormFocused={clearCommentFocus}
+              headingLevel="h2"
             />
           )}
         </div>
@@ -529,6 +530,7 @@ export function FloatingPlayer({ searchInput, setSearchInput, onSearch }: Floati
                 station={sheetStation}
                 focusCommentForm={sheetFocusComment}
                 onCommentFormFocused={clearCommentFocus}
+                headingLevel="h2"
               />
             )}
           </div>

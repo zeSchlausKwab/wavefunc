@@ -18,13 +18,16 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <script>
-      // Injected at runtime so Bun's bundler doesn't try to resolve these
-      document.head.insertAdjacentHTML('beforeend',
-        '<link rel="apple-touch-icon" href="/apple-touch-icon.png">' +
-        '<link rel="manifest" href="/manifest.json">'
-      );
+      // Fallback for non-SSR/Tauri shells where renderPublicPage did not inject these
+      if (!document.querySelector('link[rel="manifest"]')) {
+        document.head.insertAdjacentHTML('beforeend',
+          '<link rel="icon" type="image/svg+xml" href="/favicon.svg">' +
+          '<link rel="apple-touch-icon" href="/apple-touch-icon.png">' +
+          '<link rel="manifest" href="/manifest.json">'
+        );
+      }
     </script>
-    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;700;900&display=swap" rel="stylesheet"/>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;700&display=swap" rel="stylesheet"/>
     <script type="module" src="./frontend.tsx" async></script>
   </head>
   <body>

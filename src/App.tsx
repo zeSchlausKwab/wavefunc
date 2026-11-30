@@ -1,4 +1,4 @@
-import { createRouter, RouterProvider } from "@tanstack/react-router";
+import { createRouter, Link, RouterProvider } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { parseRouterSearch, stringifyRouterSearch } from "./lib/routerSearch";
 import { routeTree } from "./routeTree.gen";
@@ -9,8 +9,31 @@ import { usePlayerStore } from "./stores/playerStore";
 import { useSleepTimerStore } from "./stores/sleepTimerStore";
 import "./index.css";
 
+function DefaultNotFound() {
+  return (
+    <main className="mx-auto max-w-2xl space-y-5 border-4 border-on-background bg-surface-container-low p-6 shadow-[6px_6px_0px_0px_rgba(29,28,19,1)]">
+      <h1 className="font-headline text-3xl font-black uppercase tracking-tight">
+        Page not found
+      </h1>
+      <p className="text-sm text-on-background/75">
+        This page could not be found in the WaveFunc radio directory.
+      </p>
+      <div className="flex flex-wrap gap-4 text-sm font-bold underline">
+        <Link to="/">Back to WaveFunc Radio</Link>
+        <Link to="/browse/genres">Browse genres</Link>
+        <Link to="/browse/countries">Browse countries</Link>
+      </div>
+    </main>
+  );
+}
+
 // Create a new router instance
-const router = createRouter({ routeTree, parseSearch: parseRouterSearch, stringifySearch: stringifyRouterSearch });
+const router = createRouter({
+  routeTree,
+  parseSearch: parseRouterSearch,
+  stringifySearch: stringifyRouterSearch,
+  defaultNotFoundComponent: DefaultNotFound,
+});
 
 // Register the router instance for type safety
 declare module "@tanstack/react-router" {

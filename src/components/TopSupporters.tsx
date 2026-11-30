@@ -9,6 +9,7 @@ import {
   supportDecision,
 } from "../lib/nostr/support";
 import { useUIStore } from "../stores/uiStore";
+import { publicProfileParam } from "../lib/publicPageMetadata";
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
 import {
   Dialog,
@@ -41,7 +42,7 @@ function Supporter({
         </span>
         <Link
           to="/profile/$pubkey"
-          params={{ pubkey }}
+          params={{ pubkey: publicProfileParam(pubkey) }}
           className="flex min-w-0 flex-1 items-center gap-3 hover:text-primary"
         >
           <Avatar className="size-11 rounded-none border-2 border-on-background">

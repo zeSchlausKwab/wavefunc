@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createLazyFileRoute } from "@tanstack/react-router";
 import type { Filter } from "applesauce-core/helpers/filter";
 import { useMemo, useState } from "react";
 import { CrateSaveButton } from "../components/CrateSaveButton";
@@ -17,7 +17,7 @@ function formatDuration(seconds: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-export const Route = createFileRoute("/signals")({
+export const Route = createLazyFileRoute("/signals")({
   component: Signals,
 });
 

@@ -16,7 +16,6 @@ import { useActiveWallet } from "./useActiveWallet";
 import type { PublishResponse } from "applesauce-relay/types";
 import type { AccountManager } from "applesauce-accounts";
 import type { ActionRunner } from "applesauce-actions";
-import type { Couch } from "applesauce-wallet/helpers";
 import type { WavefuncWallet } from "./wallet";
 import { NostrConnectSigner } from "applesauce-signers";
 import {
@@ -32,7 +31,6 @@ import {
   eventStore,
   relayPool,
   accounts as accountManager,
-  couch as walletCouch,
   resetActionRunner,
   relayQueries,
   publishEvent,
@@ -73,7 +71,6 @@ export type WavefuncNostrContextValue = {
   signer: EventSigner | null;
   accounts: AccountManager<AccountMetadata>;
   actions: ActionRunner;
-  couch: Couch;
   wallet: WavefuncWallet | null;
   walletError: Error | null;
   restartWallet: () => void;
@@ -240,7 +237,6 @@ export function WavefuncNostrProvider({
       signer: accountManager.active?.signer ?? null,
       accounts: accountManager,
       actions: activeActions,
-      couch: walletCouch,
       wallet,
       walletError,
       restartWallet,

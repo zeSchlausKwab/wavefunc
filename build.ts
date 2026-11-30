@@ -5,6 +5,7 @@ import { rm, cp, mkdir } from "fs/promises";
 import path from "path";
 import { isLocalRelayUrl } from "./src/config/relayPolicy";
 import { defaultMetadataServerPubkey } from "./src/config/serverIdentity";
+import { ensureHtmlEntrypoint } from "./scripts/ensure-html-entrypoint";
 
 if (process.argv.includes("--help") || process.argv.includes("-h")) {
   console.log(`
@@ -151,9 +152,9 @@ const result = await Bun.build({
   outdir,
   plugins: [plugin],
   minify: true,
-  // Bun 1.3.11 can wire a lazy Tauri module into index.html instead of the
-  // React entry when splitting an HTML build. Keep the entry self-contained.
-  splitting: false,
+  // Enable ESM code splitting and verify the HTML entry script below so
+  // Bun 1.3.11 never wires a lazy dependency chunk into dist/index.html.
+  splitting: true,
   target: "browser",
   // The HTML entrypoint is authored with relative references so Bun can
   // resolve it, but emitted chunks must load from the origin on nested routes.
@@ -178,6 +179,12 @@ const result = await Bun.build({
 });
 
 const end = performance.now();
+
+const publicPath = typeof cliConfig.publicPath === "string" ? cliConfig.publicPath : "/";
+const entrypointCheck = await ensureHtmlEntrypoint(result.outputs, publicPath);
+if (entrypointCheck.corrected) {
+  console.log(`🔧 Repaired HTML entrypoint in ${path.relative(process.cwd(), entrypointCheck.htmlPath)} -> ${entrypointCheck.scriptPath}`);
+}
 
 const outputTable = result.outputs.map(output => ({
   File: path.relative(process.cwd(), output.path),

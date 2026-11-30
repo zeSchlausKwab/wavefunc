@@ -9,10 +9,6 @@
  * them via context for components that prefer hook-based access.
  */
 
-// Side-effect: registers the wallet$ getter on the User cast so
-// `castUser(pubkey, eventStore).wallet$` resolves to the NIP-60 wallet.
-import "applesauce-wallet/casts";
-
 import { EventStore } from "applesauce-core";
 import type { NostrEvent } from "applesauce-core/helpers/event";
 import { RelayLiveness, RelayPool } from "applesauce-relay";
@@ -30,12 +26,6 @@ import {
   NostrConnectAccount,
 } from "applesauce-accounts/accounts";
 import { ActionRunner } from "applesauce-actions";
-import {
-  LocalStorageCouch,
-  WALLET_KIND,
-  getWalletRelays,
-} from "applesauce-wallet/helpers";
-import type { Couch } from "applesauce-wallet/helpers";
 import { map, merge, Subject, tap } from "rxjs";
 import {
   getNostrCacheScope,
@@ -52,11 +42,10 @@ import { SOCIAL_EVENT_KINDS } from "./social";
 import { IndexedDBEventCache } from "./eventCache";
 import { attachEventLoading } from "./eventLoading";
 import { RelayQueryRegistry } from "./queryRegistry";
-import { WalletCouch, createCouchMigration } from "./walletCouch";
 
 const ACCOUNTS_STORAGE_KEY = "wavefunc:accounts:v1";
 const ACTIVE_ACCOUNT_STORAGE_KEY = "wavefunc:active-account:v1";
-const COUCH_STORAGE_KEY = "wavefunc:cashu-couch";
+const WALLET_KIND = 17375;
 
 /**
  * Public, well-known relays used as the default `relays` field on a freshly
@@ -82,9 +71,6 @@ interface NostrGlobals {
   eventStore?: EventStore;
   relayPool?: RelayPool;
   liveness?: RelayLiveness;
-  couch?: Couch;
-  durableCouch?: WalletCouch;
-  migrateCouch?: ReturnType<typeof createCouchMigration>;
   accounts?: AccountManager<AccountMetadata>;
   actions?: ActionRunner;
   publishedEvents?: Subject<NostrEvent>;
@@ -194,13 +180,6 @@ export const loadCommentsByAddress = createTagValueLoader(socialPool, "A", {
 export const loadLegacyCommentsByAddress = createTagValueLoader(socialPool, "a", { ...socialLoaderOptions, kinds: [1111] });
 export const loadCommentsByEvent = createTagValueLoader(socialPool, "E", { ...socialLoaderOptions, kinds: [1111] });
 
-// Cashu couch — IndexedDB is the wallet's durable backup for in-flight
-// operations. Migrate any stranded tokens from the previous localStorage
-// couch before the NutWallet starts so an upgrade cannot orphan funds.
-export const couch = g.__wavefuncNostr.durableCouch ??= new WalletCouch();
-export const migrateLegacyCouch = g.__wavefuncNostr.migrateCouch ??=
-  createCouchMigration(new LocalStorageCouch(COUCH_STORAGE_KEY), couch);
-
 // AccountManager — restored synchronously from localStorage at construction.
 // Restoration uses `fromJSON(saved, true)` to suppress per-account
 // deserialization errors (e.g. an extension account on a device without
@@ -278,8 +257,17 @@ export async function publishEvent(event: NostrEvent, relays?: string[], stillAl
     });
     const wallet = eventStore.getReplaceable(WALLET_KIND, event.pubkey);
     const walletEvent = [17375, 7375, 7376, 10019].includes(event.kind);
+    let walletTargets: string[] | undefined;
+    if (!relays && walletEvent) {
+      if (wallet) {
+        const { getWalletRelays } = await import("applesauce-wallet/helpers");
+        walletTargets = getWalletRelays(wallet) ?? getWalletRelayUrls();
+      } else {
+        walletTargets = getWalletRelayUrls();
+      }
+    }
     const targets = relays ?? (walletEvent
-      ? (wallet ? getWalletRelays(wallet) ?? getWalletRelayUrls() : getWalletRelayUrls())
+      ? (walletTargets ?? getWalletRelayUrls())
       : selectPublishRelays(policy, event, outboxes, inboxes));
     responses = await publishAccepted(relayPool, targets, event, auth);
   }

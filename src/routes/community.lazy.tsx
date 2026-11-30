@@ -3,7 +3,7 @@
 // Timeline data uses the shared cache; per-card reactions use Applesauce's
 // batched reaction loader instead of opening one relay request per card.
 
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createLazyFileRoute, Link } from "@tanstack/react-router";
 import type { Filter } from "applesauce-core/helpers/filter";
 import { TimelineModel } from "applesauce-core/models";
 import { useEventModel } from "applesauce-react/hooks";
@@ -14,6 +14,7 @@ import { getAppDataRelayUrls, getSocialRelayUrls } from "../config/nostr";
 import { RichNoteContent } from "../components/RichNoteContent";
 import { ZapDialog } from "../components/ZapDialog";
 import { shareOrCopy } from "../lib/share";
+import { publicProfileParam } from "../lib/publicPageMetadata";
 import { useCurrentAccount, useProfile } from "../lib/nostr/auth";
 import {
   buildCommunityReplyTemplate,
@@ -31,7 +32,7 @@ import { useAppDataTimeline } from "../lib/nostr/hooks/useRelayTimeline";
 import { loadReactions, relayPool } from "../lib/nostr/store";
 import { cn } from "../lib/utils";
 
-export const Route = createFileRoute("/community")({
+export const Route = createLazyFileRoute("/community")({
   component: Community,
 });
 
@@ -586,7 +587,7 @@ function CommunityMessageCard({
           <div className="flex justify-between items-center mb-2 border-b-2 border-outline/50 pb-1.5 flex-wrap gap-1">
             <Link
               to="/profile/$pubkey"
-              params={{ pubkey: message.pubkey }}
+              params={{ pubkey: publicProfileParam(message.pubkey) }}
               className="text-[10px] font-bold tracking-widest text-primary uppercase hover:underline"
             >
               {profile?.display_name || profile?.name || opId}
@@ -838,7 +839,7 @@ function ReplyCard({
           <div className="flex justify-between items-center mb-2 border-b-2 border-outline/50 pb-1.5 flex-wrap gap-1">
             <Link
               to="/profile/$pubkey"
-              params={{ pubkey: reply.pubkey }}
+              params={{ pubkey: publicProfileParam(reply.pubkey) }}
               className="text-[10px] font-bold tracking-widest text-primary uppercase hover:underline"
             >
               {profile?.display_name || profile?.name || opId}

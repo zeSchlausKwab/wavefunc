@@ -1,9 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createLazyFileRoute } from "@tanstack/react-router";
 import { isAdmin } from "../config/admins";
 import { AdminDashboard } from "../components/admin/AdminDashboard";
 import { useCurrentAccount } from "../lib/nostr/auth";
 
-export const Route = createFileRoute("/admin")({
+export const Route = createLazyFileRoute("/admin")({
   component: AdminRoute,
 });
 

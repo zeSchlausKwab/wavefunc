@@ -6,6 +6,7 @@ import { parseStationEvent } from "../lib/nostr/domain/station";
 import { useStationHealth } from "../lib/nostr/hooks/useStationObservations";
 import { canPlayStreamInApp, getDefaultSelectedStream, normalizeUrl } from "../lib/player/adapters";
 import { publicStationPointer } from "../lib/publicPageMetadata";
+import { formatStationLocation } from "../lib/taxonomy";
 import { usePlayerStore } from "../stores/playerStore";
 
 interface PublicStationListProps {
@@ -61,7 +62,7 @@ export function PublicStationList({ events, playLabel, description, preferHealth
           <Link className="flex min-h-12 min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-4 px-4 py-3 hover:bg-surface-container-high focus-visible:underline"
             to="/station/$naddr" params={{ naddr: pointer }}>
             <span className="min-w-0 font-bold [overflow-wrap:anywhere]">{station.name || "Radio station"}</span>
-            <span className="text-sm">{[station.location, station.countryCode].filter(Boolean).join(", ")}</span>
+            <span className="text-sm">{formatStationLocation(station.location, station.countryCode)}</span>
           </Link>
           {stream && <button type="button" aria-label={`Play ${station.name || "station"}`}
             onClick={() => play(station, stream)}

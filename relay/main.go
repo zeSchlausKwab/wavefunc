@@ -918,8 +918,8 @@ func main() {
 		Name:          "WaveFunc Radio Relay",
 		Description:   "A Nostr relay for internet radio stations with full-text search",
 		PubKey:        &relayPubKey,
-		Icon:          "https://wavefunc.live/icons/logo.png",
-		Contact:       "https://github.com/schlaus/wavefunc-rewrite",
+		Icon:          "https://wavefunc.live/images/logo.png",
+		Contact:       "https://github.com/zeSchlausKwab/wavefunc",
 		SupportedNIPs: []any{1, 9, 11, 12, 15, 16, 20, 22, 33, 40, 45, 50},
 	}
 

@@ -7,10 +7,12 @@ import {
   MusicBrainzResults,
   type MusicBrainzResult,
 } from "./MusicBrainzResults";
-import { getMetadataClient } from "../ctxcn/WavefuncMetadataServerClient";
 import { SearchIcon } from "./ui/icons/lucide-search";
 import { XIcon } from "./ui/icons/lucide-x";
 import { useSearchStore } from "../stores/searchStore";
+
+const loadMetadataClient = async () =>
+  (await import("../ctxcn/WavefuncMetadataServerClient")).getMetadataClient();
 
 export type SearchMode = "stations" | "musicbrainz";
 export type EntityType = "artists" | "releases" | "recordings" | "labels";
@@ -79,19 +81,20 @@ export function UnifiedSearchInput({
 
         try {
           // Use entity-specific search
+          const client = await loadMetadataClient();
           let data: any[] = [];
           switch (entityType) {
             case "artists":
-              data = (await getMetadataClient().SearchArtists(storeSearchQuery)).result;
+              data = (await client.SearchArtists(storeSearchQuery)).result;
               break;
             case "releases":
-              data = (await getMetadataClient().SearchReleases(storeSearchQuery)).result;
+              data = (await client.SearchReleases(storeSearchQuery)).result;
               break;
             case "recordings":
-              data = (await getMetadataClient().SearchRecordings(storeSearchQuery)).result;
+              data = (await client.SearchRecordings(storeSearchQuery)).result;
               break;
             case "labels":
-              data = (await getMetadataClient().SearchLabels(storeSearchQuery)).result;
+              data = (await client.SearchLabels(storeSearchQuery)).result;
               break;
           }
           setMusicBrainzResults(data);
@@ -127,19 +130,20 @@ export function UnifiedSearchInput({
 
     try {
       // Use entity-specific search based on selected type
+      const client = await loadMetadataClient();
       let data: any[] = [];
       switch (entityType) {
         case "artists":
-          data = (await getMetadataClient().SearchArtists(query)).result;
+          data = (await client.SearchArtists(query)).result;
           break;
         case "releases":
-          data = (await getMetadataClient().SearchReleases(query)).result;
+          data = (await client.SearchReleases(query)).result;
           break;
         case "recordings":
-          data = (await getMetadataClient().SearchRecordings(query)).result;
+          data = (await client.SearchRecordings(query)).result;
           break;
         case "labels":
-          data = (await getMetadataClient().SearchLabels(query)).result;
+          data = (await client.SearchLabels(query)).result;
           break;
       }
       setMusicBrainzResults(data);

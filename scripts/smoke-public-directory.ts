@@ -184,12 +184,15 @@ try {
     await assertMetadata(crawler, internationalPath, international);
     await open(crawler, origin, "/browse/genres");
     await crawler.locator('a[href="/genre/jazz"]').first().click();
-    const latestJazz = await crawler.locator('main a[href^="/station/"]').evaluateAll(links => links.map(link => link.getAttribute("href")));
+    const latestJazz = await crawler.locator('main ul a[href^="/station/"]').evaluateAll(links => links.map(link => link.getAttribute("href")));
     assert.deepEqual(latestJazz, jazz.slice(-50).reverse().map(publicStationPath));
-    assert.equal(await crawler.getByRole("link", { name: "Next page", exact: true }).count(), 0);
-    const legacy = await fetch(origin + "/genre/jazz?page=2", { redirect: "manual" });
-    assert.equal(legacy.status, 308);
-    assert.equal(legacy.headers.get("location"), "/genre/jazz");
+    await crawler.getByRole("link", { name: "Next page", exact: true }).click();
+    await assertMetadata(crawler, "/genre/jazz?page=2", "Jazz radio stations");
+    const page2Jazz = await crawler.locator('main ul a[href^="/station/"]').evaluateAll(links => links.map(link => link.getAttribute("href")));
+    assert.deepEqual(page2Jazz, jazz.slice(0, 6).reverse().map(publicStationPath));
+    const page1Redirect = await fetch(origin + "/genre/jazz?page=1", { redirect: "manual" });
+    assert.equal(page1Redirect.status, 308);
+    assert.equal(page1Redirect.headers.get("location"), "/genre/jazz");
     await open(crawler, origin, genrePath);
     await crawler.getByRole("link", { name: stationName }).click();
     assert.equal(new URL(crawler.url()).pathname, stationPath);
@@ -206,7 +209,7 @@ try {
     }
     const children = await sitemapUrls("/sitemap.xml");
     const urls = (await Promise.all(children.map(sitemapUrls))).flat();
-    assert.deepEqual(urls.sort(), ["/", "/apps", "/browse/genres", ...allGenrePaths, ...stations.map(publicStationPath)].sort());
+    assert.deepEqual(urls.sort(), ["/", "/apps", "/browse/countries", "/browse/genres", "/browse/languages", ...allGenrePaths, ...stations.map(publicStationPath)].sort());
     assert.equal((await fetch(origin + "/station/" + "f".repeat(64))).status, 404);
     for (const path of ["/genre/unknown", "/genre/jazz?page=99999"]) {
       assert.equal((await fetch(origin + path)).status, 404, path);

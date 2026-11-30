@@ -193,9 +193,23 @@ export function createPublicCatalog(options: Options = {}) {
   }
 
   return {
-    station, profile, collection, genre: directory.genre, genres: directory.genres,
-    sitemapBuckets: directory.sitemapBuckets, sitemapPaths: directory.sitemapPaths,
+    station,
+    profile,
+    collection,
+    genre: directory.genre,
+    genres: directory.genres,
+    country: directory.country,
+    countries: directory.countries,
+    language: directory.language,
+    languages: directory.languages,
+    recentStations: directory.recentStations,
+    relatedStations: directory.relatedStations,
+    topCountries: directory.topCountries,
+    topLanguages: directory.topLanguages,
+    sitemapBuckets: directory.sitemapBuckets,
+    sitemapPaths: directory.sitemapPaths,
     directoryCompleted: directory.completed,
+    directoryNeedsUpgrade: directory.needsUpgrade,
     close() { db.close(); directory.close(); },
   };
 }

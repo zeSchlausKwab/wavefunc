@@ -1,10 +1,10 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createLazyFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { CreateFavoritesListForm } from "../components/CreateFavoritesListForm";
 import { FavoriteListCard } from "../components/FavoriteListCard";
 import { useFavorites } from "../lib/hooks/useFavorites";
 
-export const Route = createFileRoute("/favorites")({
+export const Route = createLazyFileRoute("/favorites")({
   component: Favorites,
 });
 

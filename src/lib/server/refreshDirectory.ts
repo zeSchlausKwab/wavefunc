@@ -27,10 +27,10 @@ async function* exportStations() {
 }
 
 /** Run off the HTTP event loop. SQLite commits only after the exporter has closed successfully. */
-export function scheduleDirectoryRefresh(lastCompleted: () => number) {
+export function scheduleDirectoryRefresh(lastCompleted: () => number, needsUpgrade: () => boolean = () => false) {
   let running = false;
   async function tick() {
-    if (running || Date.now() - lastCompleted() < DIRECTORY_REFRESH_MS || !existsSync(exporterPath())) return;
+    if (running || (!needsUpgrade() && Date.now() - lastCompleted() < DIRECTORY_REFRESH_MS) || !existsSync(exporterPath())) return;
     running = true;
     try {
       const child = Bun.spawn([process.execPath, join(import.meta.dir, "refreshDirectory.ts")], { stdout: "inherit", stderr: "inherit" });

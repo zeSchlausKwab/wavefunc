@@ -433,7 +433,7 @@ if (!isProduction) {
 // Start server
 (async () => {
   const catalog = createPublicCatalog();
-  scheduleDirectoryRefresh(catalog.directoryCompleted);
+  scheduleDirectoryRefresh(catalog.directoryCompleted, catalog.directoryNeedsUpgrade);
   const getShell = () => file(join(process.cwd(), "dist", "index.html")).text();
   if (isProduction) {
     // Production: Serve static files from dist/ and public/ with proper caching & path guards
@@ -484,13 +484,15 @@ if (!isProduction) {
                   : isHashed
                     ? "public, max-age=31536000, immutable"
                     : "public, max-age=3600";
-              return new Response(staticFile, {
-                headers: {
-                  "Cache-Control": cacheControl,
-                  "X-Content-Type-Options": "nosniff",
-                  "Referrer-Policy": "strict-origin-when-cross-origin",
-                },
-              });
+              const headers: Record<string, string> = {
+                "Cache-Control": cacheControl,
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "strict-origin-when-cross-origin",
+              };
+              if (pathname.startsWith("/.well-known/")) {
+                headers["Access-Control-Allow-Origin"] = "*";
+              }
+              return new Response(staticFile, { headers });
             }
           }
 

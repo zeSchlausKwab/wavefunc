@@ -5,6 +5,7 @@ import { FeaturedLists } from "../components/FeaturedLists";
 import { useFilterStore } from "../stores/filterStore";
 import { SignalCharts } from "../components/SignalCharts";
 import { POPULAR_HOME_GENRES } from "../lib/genres";
+import { POPULAR_HOME_COUNTRIES, POPULAR_HOME_LANGUAGES } from "../lib/taxonomy";
 
 export const Route = createFileRoute("/")({
   validateSearch: (search: Record<string, unknown>) => {
@@ -22,12 +23,12 @@ function HomeDirectoryFooter() {
       className="mt-16 border-4 border-on-background bg-surface-container-high p-5 sm:p-6 shadow-[6px_6px_0px_0px_rgba(29,28,19,1)] space-y-5"
     >
       <div className="flex flex-wrap items-baseline gap-4">
-        <h1
+        <h2
           id="wavefunc-about-heading"
           className="font-headline text-xl sm:text-2xl font-black uppercase tracking-tight"
         >
           WaveFunc Radio — Nostr Internet Radio
-        </h1>
+        </h2>
         <div className="h-1 flex-grow bg-on-background hidden sm:block" />
       </div>
 
@@ -61,6 +62,56 @@ function HomeDirectoryFooter() {
             All Genres →
           </Link>
         </nav>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="space-y-2">
+          <div className="text-[10px] font-black uppercase tracking-widest text-on-background/55">
+            BROWSE_BY_COUNTRY
+          </div>
+          <nav aria-label="Popular radio countries" className="flex flex-wrap gap-2">
+            {POPULAR_HOME_COUNTRIES.slice(0, 8).map((country) => (
+              <Link
+                key={country.code}
+                to="/country/$code"
+                params={{ code: country.code }}
+                className="border-2 border-on-background bg-surface px-2.5 py-1 text-xs font-black uppercase tracking-tight hover:bg-on-background hover:text-surface transition-colors"
+              >
+                {country.name}
+              </Link>
+            ))}
+            <Link
+              to="/browse/countries"
+              className="border-2 border-on-background bg-secondary-fixed-dim px-2.5 py-1 text-xs font-black uppercase tracking-tight hover:bg-on-background hover:text-surface transition-colors"
+            >
+              All Countries →
+            </Link>
+          </nav>
+        </div>
+
+        <div className="space-y-2">
+          <div className="text-[10px] font-black uppercase tracking-widest text-on-background/55">
+            BROWSE_BY_LANGUAGE
+          </div>
+          <nav aria-label="Popular radio languages" className="flex flex-wrap gap-2">
+            {POPULAR_HOME_LANGUAGES.map((language) => (
+              <Link
+                key={language.slug}
+                to="/language/$slug"
+                params={{ slug: language.slug }}
+                className="border-2 border-on-background bg-surface px-2.5 py-1 text-xs font-black uppercase tracking-tight hover:bg-on-background hover:text-surface transition-colors"
+              >
+                {language.name}
+              </Link>
+            ))}
+            <Link
+              to="/browse/languages"
+              className="border-2 border-on-background bg-secondary-fixed-dim px-2.5 py-1 text-xs font-black uppercase tracking-tight hover:bg-on-background hover:text-surface transition-colors"
+            >
+              All Languages →
+            </Link>
+          </nav>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t-2 border-on-background/15 pt-4 text-xs font-black uppercase tracking-wider">
@@ -97,11 +148,12 @@ function Index() {
   const showFeatured = !search && !hasActiveFilters;
 
   return (
-    <>
+    <main>
+      <h1 className="sr-only">WaveFunc Radio — Nostr Internet Radio Directory &amp; Live Player</h1>
       {showFeatured && <div className="mb-16 grid min-w-0 gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"><FeaturedLists /><TopSupporters /></div>}
       {showFeatured && <SignalCharts />}
       <StationView searchQuery={search || ""} />
       {showFeatured && <HomeDirectoryFooter />}
-    </>
+    </main>
   );
 }

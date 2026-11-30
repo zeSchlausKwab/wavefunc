@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createLazyFileRoute } from "@tanstack/react-router";
 
-export const Route = createFileRoute("/apps")({
+export const Route = createLazyFileRoute("/apps")({
   component: Apps,
 });
 
@@ -125,7 +125,7 @@ function Apps() {
   });
 
   return (
-    <div className="space-y-4">
+    <main className="space-y-4">
       {/* Header */}
       <div className="space-y-1.5">
         <div className="flex items-baseline gap-4">
@@ -300,7 +300,7 @@ function Apps() {
           </a>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 

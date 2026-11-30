@@ -1,5 +1,5 @@
+import { lazy, Suspense, useState } from "react";
 import { use$ } from "applesauce-react/hooks";
-import { WalletStatus } from "applesauce-wallet/wallet";
 import { useCurrentAccount } from "../lib/nostr/auth";
 import { useWavefuncNostr } from "../lib/nostr/runtime";
 import {
@@ -7,7 +7,10 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "./ui/popover";
-import { WalletView } from "./wallet/WalletManager";
+
+const LazyWalletView = lazy(() =>
+  import("./wallet/WalletManager").then((m) => ({ default: m.WalletView })),
+);
 
 /**
  * Header wallet pill. Shows the total NIP-60 cashu balance summed across
@@ -15,15 +18,16 @@ import { WalletView } from "./wallet/WalletManager";
  * straight from the User cast (`wallet$ → balance$`) so it stays reactive
  * to mint/redeem operations without going through any zustand store.
  *
- * Clicking the pill opens a popover that mounts the same `WalletView`
+ * Clicking the pill opens a popover that lazily mounts the same `WalletView`
  * component used in the settings page, in `compact` mode (no Card wrapper,
  * tighter spacing).
  */
 export function WalletButton() {
   const currentUser = useCurrentAccount();
   const { wallet } = useWavefuncNostr();
-  const status = use$(wallet?.status$) ?? WalletStatus.Idle;
+  const status = use$(wallet?.status$) ?? "idle";
   const balance = use$(wallet?.balance$);
+  const [open, setOpen] = useState(false);
 
   if (!currentUser) return null;
 
@@ -31,7 +35,7 @@ export function WalletButton() {
     ? Object.values(balance).reduce((sum, amount) => sum + amount, 0)
     : 0;
 
-  const trigger = status === WalletStatus.Ready ? (
+  const trigger = status === "ready" ? (
     <button
       className="h-full px-3 flex items-center gap-1.5 hover:bg-surface-container-high transition-colors border-r-4 border-on-background"
       title="Wallet"
@@ -61,10 +65,14 @@ export function WalletButton() {
   );
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent className="w-[360px] sm:w-[400px] p-0">
-        <WalletView compact />
+        {open && (
+          <Suspense fallback={<div className="p-4 text-xs font-bold uppercase">Loading wallet…</div>}>
+            <LazyWalletView compact />
+          </Suspense>
+        )}
       </PopoverContent>
     </Popover>
   );

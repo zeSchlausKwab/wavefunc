@@ -19,6 +19,10 @@ export function PublicPageHead() {
         case "/profile/$pubkey":
         case "/browse/genres":
         case "/genre/$slug":
+        case "/browse/countries":
+        case "/country/$code":
+        case "/browse/languages":
+        case "/language/$slug":
           return match.loaderData;
         default: return null;
       }

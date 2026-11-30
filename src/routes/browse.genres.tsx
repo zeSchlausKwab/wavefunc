@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 import { useStationCount, useStationsObserver } from "../lib/nostr/hooks/useStations";
 import { GENRE_INDEX_PAGE_SIZE, genresPath, normalizeGenreQuery, parseGenrePage } from "../lib/genres";
+import { countryDisplayName, languageDisplayName, languageSlug, normalizeCountryCode } from "../lib/taxonomy";
 import { loadDirectory } from "../lib/publicDirectory";
 import { useFilterStore } from "../stores/filterStore";
 
@@ -36,6 +37,14 @@ function BrowseGenres() {
             <span>{item}</span>
           </button>
         ))}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+        <span>Browse full server-indexed directories:</span>
+        <nav aria-label="Full directory indexes" className="flex flex-wrap gap-3 underline">
+          <Link to="/browse/genres">All genres</Link>
+          <Link to="/browse/countries">All countries</Link>
+          <Link to="/browse/languages">All languages</Link>
+        </nav>
       </div>
       {tab === "genres" ? <GenreIndex /> : <RegionalFilters key={tab} tab={tab} />}
     </main>
@@ -124,13 +133,54 @@ function RegionalFilters({ tab }: { tab: "languages" | "countries" }) {
     {eose && counts.size > 0 && <FilterSearch label={`Search ${tab}`} query={query} onChange={setQuery} />}
     {!eose ? <p>Loading {tab}…</p> : matches.length ? (
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-4">
-        {matches.map(([item, count]) => <button key={item} onClick={() => select(item)}
-          className="aspect-square bg-surface-container-high border-2 border-on-background flex flex-col items-center justify-center relative group overflow-hidden hover:bg-on-background hover:text-surface">
-          <span className="text-4xl sm:text-5xl font-black leading-none uppercase">{item}</span>
-          <span className="absolute bottom-2 left-2 right-2 flex justify-between items-end text-[10px] font-bold uppercase">
-            <span>Stations</span><span>{count}</span>
-          </span>
-        </button>)}
+        {matches.map(([item, count]) => {
+          const code = tab === "countries" ? normalizeCountryCode(item) : "";
+          const slug = tab === "languages" ? languageSlug(item) : "";
+          const title = tab === "countries" ? countryDisplayName(item) : languageDisplayName(item);
+          if (tab === "countries" && code) {
+            return (
+              <Link
+                key={item}
+                to="/country/$code"
+                params={{ code }}
+                title={title}
+                className="aspect-square bg-surface-container-high border-2 border-on-background flex flex-col items-center justify-center relative group overflow-hidden hover:bg-on-background hover:text-surface"
+              >
+                <span className="text-4xl sm:text-5xl font-black leading-none uppercase">{item}</span>
+                <span className="mt-1 px-2 text-center text-[10px] font-bold truncate max-w-full opacity-70">{title}</span>
+                <span className="absolute bottom-2 left-2 right-2 flex justify-between items-end text-[10px] font-bold uppercase">
+                  <span>Stations</span><span>{count}</span>
+                </span>
+              </Link>
+            );
+          }
+          if (tab === "languages" && slug) {
+            return (
+              <Link
+                key={item}
+                to="/language/$slug"
+                params={{ slug }}
+                title={title}
+                className="aspect-square bg-surface-container-high border-2 border-on-background flex flex-col items-center justify-center relative group overflow-hidden hover:bg-on-background hover:text-surface"
+              >
+                <span className="text-4xl sm:text-5xl font-black leading-none uppercase">{item}</span>
+                <span className="mt-1 px-2 text-center text-[10px] font-bold truncate max-w-full opacity-70">{title}</span>
+                <span className="absolute bottom-2 left-2 right-2 flex justify-between items-end text-[10px] font-bold uppercase">
+                  <span>Stations</span><span>{count}</span>
+                </span>
+              </Link>
+            );
+          }
+          return (
+            <button key={item} onClick={() => select(item)}
+              className="aspect-square bg-surface-container-high border-2 border-on-background flex flex-col items-center justify-center relative group overflow-hidden hover:bg-on-background hover:text-surface">
+              <span className="text-4xl sm:text-5xl font-black leading-none uppercase">{item}</span>
+              <span className="absolute bottom-2 left-2 right-2 flex justify-between items-end text-[10px] font-bold uppercase">
+                <span>Stations</span><span>{count}</span>
+              </span>
+            </button>
+          );
+        })}
       </div>
     ) : <p>No {tab} found.</p>}
   </>;

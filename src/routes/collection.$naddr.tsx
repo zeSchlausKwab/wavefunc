@@ -5,7 +5,7 @@ import { useFavoriteStations } from "../lib/hooks/useFavorites";
 import { useProfile } from "../lib/nostr/auth";
 import { parseFavoritesListEvent } from "../lib/nostr/domain/favorites-list";
 import { loadDirectory } from "../lib/publicDirectory";
-import { describePublicPage, publicWebUrl, type PublicPage } from "../lib/publicPageMetadata";
+import { describePublicPage, publicProfileParam, publicWebUrl, type PublicPage } from "../lib/publicPageMetadata";
 
 export const Route = createFileRoute("/collection/$naddr")({
   loader: ({ params, abortController }) =>
@@ -39,7 +39,7 @@ function Collection({ page }: { page: Extract<PublicPage, { kind: "collection" }
       {artwork && <img src={artwork} alt="" className="max-h-52 w-full border-b-4 border-on-background object-cover" />}
       <div className="space-y-3 p-4 md:p-6">
         <h1 className="font-headline text-4xl font-black tracking-tight [overflow-wrap:anywhere]">{heading}</h1>
-        <p>Curated by <Link to="/profile/$pubkey" params={{ pubkey: list.pubkey }} className="font-bold underline">{curator}</Link> · {count} {count === 1 ? "station" : "stations"}</p>
+        <p>Curated by <Link to="/profile/$pubkey" params={{ pubkey: publicProfileParam(list.pubkey) }} className="font-bold underline">{curator}</Link> · {count} {count === 1 ? "station" : "stations"}</p>
         {typeof list.description === "string" && list.description && <p className="whitespace-pre-line [overflow-wrap:anywhere]">{list.description}</p>}
       </div>
     </header>

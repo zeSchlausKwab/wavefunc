@@ -117,7 +117,7 @@ export function parseStationEvent(event: NostrEvent, relays?: string[]) {
       thumbnail: getFirstTagValue(event, "thumbnail"),
       website: getFirstTagValue(event, "website"),
       location: getFirstTagValue(event, "location"),
-      countryCode: getFirstTagValue(event, "country"),
+      countryCode: getFirstTagValue(event, "country") ?? getFirstTagValue(event, "countryCode"),
       genres: getMatchingTags(event, "c")
         .filter((tag) => tag[2] === "genre")
         .map((tag) => tag[1])

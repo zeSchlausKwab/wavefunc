@@ -8,65 +8,77 @@
 // You should NOT make any changes in this file as it will be overwritten.
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
+import { createFileRoute } from '@tanstack/react-router'
+
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as AdminRouteImport } from './routes/admin'
-import { Route as AppsRouteImport } from './routes/apps'
-import { Route as CommunityRouteImport } from './routes/community'
 import { Route as CrateRouteImport } from './routes/crate'
-import { Route as FavoritesRouteImport } from './routes/favorites'
 import { Route as MusicbrainzRouteImport } from './routes/musicbrainz'
-import { Route as SettingsRouteImport } from './routes/settings'
-import { Route as SignalsRouteImport } from './routes/signals'
+import { Route as BrowseCountriesRouteImport } from './routes/browse.countries'
 import { Route as BrowseGenresRouteImport } from './routes/browse.genres'
+import { Route as BrowseLanguagesRouteImport } from './routes/browse.languages'
 import { Route as CollectionNaddrRouteImport } from './routes/collection.$naddr'
+import { Route as CountryCodeRouteImport } from './routes/country.$code'
 import { Route as GenreSlugRouteImport } from './routes/genre.$slug'
+import { Route as LanguageSlugRouteImport } from './routes/language.$slug'
 import { Route as ProfilePubkeyRouteImport } from './routes/profile.$pubkey'
 import { Route as StationNaddrRouteImport } from './routes/station.$naddr'
+
+const AdminLazyRouteImport = createFileRoute('/admin')()
+const AppsLazyRouteImport = createFileRoute('/apps')()
+const CommunityLazyRouteImport = createFileRoute('/community')()
+const FavoritesLazyRouteImport = createFileRoute('/favorites')()
+const SettingsLazyRouteImport = createFileRoute('/settings')()
+const SignalsLazyRouteImport = createFileRoute('/signals')()
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AdminRoute = AdminRouteImport.update({
+const AdminLazyRoute = AdminLazyRouteImport.update({
   id: '/admin',
   path: '/admin',
   getParentRoute: () => rootRouteImport,
-} as any)
-const AppsRoute = AppsRouteImport.update({
+} as any).lazy(() => import('./routes/admin.lazy').then((d) => d.Route))
+const AppsLazyRoute = AppsLazyRouteImport.update({
   id: '/apps',
   path: '/apps',
   getParentRoute: () => rootRouteImport,
-} as any)
-const CommunityRoute = CommunityRouteImport.update({
+} as any).lazy(() => import('./routes/apps.lazy').then((d) => d.Route))
+const CommunityLazyRoute = CommunityLazyRouteImport.update({
   id: '/community',
   path: '/community',
   getParentRoute: () => rootRouteImport,
-} as any)
+} as any).lazy(() => import('./routes/community.lazy').then((d) => d.Route))
 const CrateRoute = CrateRouteImport.update({
   id: '/crate',
   path: '/crate',
   getParentRoute: () => rootRouteImport,
 } as any)
-const FavoritesRoute = FavoritesRouteImport.update({
+const FavoritesLazyRoute = FavoritesLazyRouteImport.update({
   id: '/favorites',
   path: '/favorites',
   getParentRoute: () => rootRouteImport,
-} as any)
+} as any).lazy(() => import('./routes/favorites.lazy').then((d) => d.Route))
 const MusicbrainzRoute = MusicbrainzRouteImport.update({
   id: '/musicbrainz',
   path: '/musicbrainz',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsRoute = SettingsRouteImport.update({
+const SettingsLazyRoute = SettingsLazyRouteImport.update({
   id: '/settings',
   path: '/settings',
   getParentRoute: () => rootRouteImport,
-} as any)
-const SignalsRoute = SignalsRouteImport.update({
+} as any).lazy(() => import('./routes/settings.lazy').then((d) => d.Route))
+const SignalsLazyRoute = SignalsLazyRouteImport.update({
   id: '/signals',
   path: '/signals',
+  getParentRoute: () => rootRouteImport,
+} as any).lazy(() => import('./routes/signals.lazy').then((d) => d.Route))
+const BrowseCountriesRoute = BrowseCountriesRouteImport.update({
+  id: '/browse/countries',
+  path: '/browse/countries',
   getParentRoute: () => rootRouteImport,
 } as any)
 const BrowseGenresRoute = BrowseGenresRouteImport.update({
@@ -74,14 +86,29 @@ const BrowseGenresRoute = BrowseGenresRouteImport.update({
   path: '/browse/genres',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BrowseLanguagesRoute = BrowseLanguagesRouteImport.update({
+  id: '/browse/languages',
+  path: '/browse/languages',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CollectionNaddrRoute = CollectionNaddrRouteImport.update({
   id: '/collection/$naddr',
   path: '/collection/$naddr',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CountryCodeRoute = CountryCodeRouteImport.update({
+  id: '/country/$code',
+  path: '/country/$code',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const GenreSlugRoute = GenreSlugRouteImport.update({
   id: '/genre/$slug',
   path: '/genre/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LanguageSlugRoute = LanguageSlugRouteImport.update({
+  id: '/language/$slug',
+  path: '/language/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProfilePubkeyRoute = ProfilePubkeyRouteImport.update({
@@ -97,50 +124,62 @@ const StationNaddrRoute = StationNaddrRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/admin': typeof AdminRoute
-  '/apps': typeof AppsRoute
-  '/community': typeof CommunityRoute
   '/crate': typeof CrateRoute
-  '/favorites': typeof FavoritesRoute
   '/musicbrainz': typeof MusicbrainzRoute
-  '/settings': typeof SettingsRoute
-  '/signals': typeof SignalsRoute
+  '/admin': typeof AdminLazyRoute
+  '/apps': typeof AppsLazyRoute
+  '/community': typeof CommunityLazyRoute
+  '/favorites': typeof FavoritesLazyRoute
+  '/settings': typeof SettingsLazyRoute
+  '/signals': typeof SignalsLazyRoute
+  '/browse/countries': typeof BrowseCountriesRoute
   '/browse/genres': typeof BrowseGenresRoute
+  '/browse/languages': typeof BrowseLanguagesRoute
   '/collection/$naddr': typeof CollectionNaddrRoute
+  '/country/$code': typeof CountryCodeRoute
   '/genre/$slug': typeof GenreSlugRoute
+  '/language/$slug': typeof LanguageSlugRoute
   '/profile/$pubkey': typeof ProfilePubkeyRoute
   '/station/$naddr': typeof StationNaddrRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/admin': typeof AdminRoute
-  '/apps': typeof AppsRoute
-  '/community': typeof CommunityRoute
   '/crate': typeof CrateRoute
-  '/favorites': typeof FavoritesRoute
   '/musicbrainz': typeof MusicbrainzRoute
-  '/settings': typeof SettingsRoute
-  '/signals': typeof SignalsRoute
+  '/admin': typeof AdminLazyRoute
+  '/apps': typeof AppsLazyRoute
+  '/community': typeof CommunityLazyRoute
+  '/favorites': typeof FavoritesLazyRoute
+  '/settings': typeof SettingsLazyRoute
+  '/signals': typeof SignalsLazyRoute
+  '/browse/countries': typeof BrowseCountriesRoute
   '/browse/genres': typeof BrowseGenresRoute
+  '/browse/languages': typeof BrowseLanguagesRoute
   '/collection/$naddr': typeof CollectionNaddrRoute
+  '/country/$code': typeof CountryCodeRoute
   '/genre/$slug': typeof GenreSlugRoute
+  '/language/$slug': typeof LanguageSlugRoute
   '/profile/$pubkey': typeof ProfilePubkeyRoute
   '/station/$naddr': typeof StationNaddrRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/admin': typeof AdminRoute
-  '/apps': typeof AppsRoute
-  '/community': typeof CommunityRoute
   '/crate': typeof CrateRoute
-  '/favorites': typeof FavoritesRoute
   '/musicbrainz': typeof MusicbrainzRoute
-  '/settings': typeof SettingsRoute
-  '/signals': typeof SignalsRoute
+  '/admin': typeof AdminLazyRoute
+  '/apps': typeof AppsLazyRoute
+  '/community': typeof CommunityLazyRoute
+  '/favorites': typeof FavoritesLazyRoute
+  '/settings': typeof SettingsLazyRoute
+  '/signals': typeof SignalsLazyRoute
+  '/browse/countries': typeof BrowseCountriesRoute
   '/browse/genres': typeof BrowseGenresRoute
+  '/browse/languages': typeof BrowseLanguagesRoute
   '/collection/$naddr': typeof CollectionNaddrRoute
+  '/country/$code': typeof CountryCodeRoute
   '/genre/$slug': typeof GenreSlugRoute
+  '/language/$slug': typeof LanguageSlugRoute
   '/profile/$pubkey': typeof ProfilePubkeyRoute
   '/station/$naddr': typeof StationNaddrRoute
 }
@@ -148,66 +187,82 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/crate'
+    | '/musicbrainz'
     | '/admin'
     | '/apps'
     | '/community'
-    | '/crate'
     | '/favorites'
-    | '/musicbrainz'
     | '/settings'
     | '/signals'
+    | '/browse/countries'
     | '/browse/genres'
+    | '/browse/languages'
     | '/collection/$naddr'
+    | '/country/$code'
     | '/genre/$slug'
+    | '/language/$slug'
     | '/profile/$pubkey'
     | '/station/$naddr'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/crate'
+    | '/musicbrainz'
     | '/admin'
     | '/apps'
     | '/community'
-    | '/crate'
     | '/favorites'
-    | '/musicbrainz'
     | '/settings'
     | '/signals'
+    | '/browse/countries'
     | '/browse/genres'
+    | '/browse/languages'
     | '/collection/$naddr'
+    | '/country/$code'
     | '/genre/$slug'
+    | '/language/$slug'
     | '/profile/$pubkey'
     | '/station/$naddr'
   id:
     | '__root__'
     | '/'
+    | '/crate'
+    | '/musicbrainz'
     | '/admin'
     | '/apps'
     | '/community'
-    | '/crate'
     | '/favorites'
-    | '/musicbrainz'
     | '/settings'
     | '/signals'
+    | '/browse/countries'
     | '/browse/genres'
+    | '/browse/languages'
     | '/collection/$naddr'
+    | '/country/$code'
     | '/genre/$slug'
+    | '/language/$slug'
     | '/profile/$pubkey'
     | '/station/$naddr'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  AdminRoute: typeof AdminRoute
-  AppsRoute: typeof AppsRoute
-  CommunityRoute: typeof CommunityRoute
   CrateRoute: typeof CrateRoute
-  FavoritesRoute: typeof FavoritesRoute
   MusicbrainzRoute: typeof MusicbrainzRoute
-  SettingsRoute: typeof SettingsRoute
-  SignalsRoute: typeof SignalsRoute
+  AdminLazyRoute: typeof AdminLazyRoute
+  AppsLazyRoute: typeof AppsLazyRoute
+  CommunityLazyRoute: typeof CommunityLazyRoute
+  FavoritesLazyRoute: typeof FavoritesLazyRoute
+  SettingsLazyRoute: typeof SettingsLazyRoute
+  SignalsLazyRoute: typeof SignalsLazyRoute
+  BrowseCountriesRoute: typeof BrowseCountriesRoute
   BrowseGenresRoute: typeof BrowseGenresRoute
+  BrowseLanguagesRoute: typeof BrowseLanguagesRoute
   CollectionNaddrRoute: typeof CollectionNaddrRoute
+  CountryCodeRoute: typeof CountryCodeRoute
   GenreSlugRoute: typeof GenreSlugRoute
+  LanguageSlugRoute: typeof LanguageSlugRoute
   ProfilePubkeyRoute: typeof ProfilePubkeyRoute
   StationNaddrRoute: typeof StationNaddrRoute
 }
@@ -225,21 +280,21 @@ declare module '@tanstack/react-router' {
       id: '/admin'
       path: '/admin'
       fullPath: '/admin'
-      preLoaderRoute: typeof AdminRouteImport
+      preLoaderRoute: typeof AdminLazyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/apps': {
       id: '/apps'
       path: '/apps'
       fullPath: '/apps'
-      preLoaderRoute: typeof AppsRouteImport
+      preLoaderRoute: typeof AppsLazyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/community': {
       id: '/community'
       path: '/community'
       fullPath: '/community'
-      preLoaderRoute: typeof CommunityRouteImport
+      preLoaderRoute: typeof CommunityLazyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/crate': {
@@ -253,7 +308,7 @@ declare module '@tanstack/react-router' {
       id: '/favorites'
       path: '/favorites'
       fullPath: '/favorites'
-      preLoaderRoute: typeof FavoritesRouteImport
+      preLoaderRoute: typeof FavoritesLazyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/musicbrainz': {
@@ -267,14 +322,21 @@ declare module '@tanstack/react-router' {
       id: '/settings'
       path: '/settings'
       fullPath: '/settings'
-      preLoaderRoute: typeof SettingsRouteImport
+      preLoaderRoute: typeof SettingsLazyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/signals': {
       id: '/signals'
       path: '/signals'
       fullPath: '/signals'
-      preLoaderRoute: typeof SignalsRouteImport
+      preLoaderRoute: typeof SignalsLazyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/browse/countries': {
+      id: '/browse/countries'
+      path: '/browse/countries'
+      fullPath: '/browse/countries'
+      preLoaderRoute: typeof BrowseCountriesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/browse/genres': {
@@ -284,6 +346,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BrowseGenresRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/browse/languages': {
+      id: '/browse/languages'
+      path: '/browse/languages'
+      fullPath: '/browse/languages'
+      preLoaderRoute: typeof BrowseLanguagesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/collection/$naddr': {
       id: '/collection/$naddr'
       path: '/collection/$naddr'
@@ -291,11 +360,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CollectionNaddrRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/country/$code': {
+      id: '/country/$code'
+      path: '/country/$code'
+      fullPath: '/country/$code'
+      preLoaderRoute: typeof CountryCodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/genre/$slug': {
       id: '/genre/$slug'
       path: '/genre/$slug'
       fullPath: '/genre/$slug'
       preLoaderRoute: typeof GenreSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/language/$slug': {
+      id: '/language/$slug'
+      path: '/language/$slug'
+      fullPath: '/language/$slug'
+      preLoaderRoute: typeof LanguageSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/profile/$pubkey': {
@@ -317,17 +400,21 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  AdminRoute: AdminRoute,
-  AppsRoute: AppsRoute,
-  CommunityRoute: CommunityRoute,
   CrateRoute: CrateRoute,
-  FavoritesRoute: FavoritesRoute,
   MusicbrainzRoute: MusicbrainzRoute,
-  SettingsRoute: SettingsRoute,
-  SignalsRoute: SignalsRoute,
+  AdminLazyRoute: AdminLazyRoute,
+  AppsLazyRoute: AppsLazyRoute,
+  CommunityLazyRoute: CommunityLazyRoute,
+  FavoritesLazyRoute: FavoritesLazyRoute,
+  SettingsLazyRoute: SettingsLazyRoute,
+  SignalsLazyRoute: SignalsLazyRoute,
+  BrowseCountriesRoute: BrowseCountriesRoute,
   BrowseGenresRoute: BrowseGenresRoute,
+  BrowseLanguagesRoute: BrowseLanguagesRoute,
   CollectionNaddrRoute: CollectionNaddrRoute,
+  CountryCodeRoute: CountryCodeRoute,
   GenreSlugRoute: GenreSlugRoute,
+  LanguageSlugRoute: LanguageSlugRoute,
   ProfilePubkeyRoute: ProfilePubkeyRoute,
   StationNaddrRoute: StationNaddrRoute,
 }

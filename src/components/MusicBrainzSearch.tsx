@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getMetadataClient } from "../ctxcn/WavefuncMetadataServerClient";
 import { recordingToSongMetadata } from "../lib/musicbrainz";
 import { openUrl } from "../lib/openUrl";
 import { showToast } from "../stores/toastStore";
@@ -440,6 +439,7 @@ export function MusicBrainzSearch({
     setHasSearched(true);
 
     try {
+      const { getMetadataClient } = await import("../ctxcn/WavefuncMetadataServerClient");
       const client = getMetadataClient();
       let nextResults: MusicBrainzResult[];
 

@@ -8,8 +8,9 @@ www.wavefunc.live {
 
 # Main web application
 wavefunc.live {
+    header Strict-Transport-Security "max-age=31536000; includeSubDomains"
     reverse_proxy 127.0.0.1:3000
-    encode gzip
+    encode zstd gzip
 
     log {
         output file /var/log/caddy/wavefunc-access.log
@@ -19,8 +20,9 @@ wavefunc.live {
 
 # Nostr relay on subdomain
 relay.wavefunc.live {
+    header Strict-Transport-Security "max-age=31536000; includeSubDomains"
     reverse_proxy 127.0.0.1:3334
-    encode gzip
+    encode zstd gzip
 
     log {
         output file /var/log/caddy/relay-access.log
@@ -35,10 +37,11 @@ relay.wavefunc.live {
         respond "Relay is available at wss://relay.wavefunc.live" 410
     }
 
-    # Main web application
+    # Main web application (keep non-canonical IP/HTTP host out of search indexes)
     handle {
+        header X-Robots-Tag "noindex, nofollow"
         reverse_proxy 127.0.0.1:3000
     }
 
-    encode gzip
+    encode zstd gzip
 }

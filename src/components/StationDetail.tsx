@@ -1,5 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import { stationGenres } from "../lib/genres";
+import {
+  countryDisplayName,
+  formatStationLocation,
+  normalizeCountryCode,
+  stationLanguages,
+} from "../lib/taxonomy";
 import React, { useEffect, useState } from "react";
 import {
   buildStationCommentTemplate,
@@ -36,6 +42,7 @@ interface StationDetailProps {
   focusCommentForm?: boolean;
   onCommentFormFocused?: () => void;
   linkGenres?: boolean;
+  headingLevel?: "h1" | "h2";
 }
 
 function formatCount(n: number): string {
@@ -83,7 +90,9 @@ export const StationDetail: React.FC<StationDetailProps> = ({
   focusCommentForm = false,
   onCommentFormFocused,
   linkGenres = false,
+  headingLevel = "h1",
 }) => {
+  const HeadingTag = headingLevel;
   const currentUser = useCurrentAccount();
   const { signAndPublish } = useWavefuncNostr();
   const { currentStation, isPlaying, playStation, pause } = usePlayerStore();
@@ -220,9 +229,9 @@ export const StationDetail: React.FC<StationDetailProps> = ({
           {/* Station name · publisher · description · genres */}
           <div className="space-y-4 p-4 sm:p-5">
             <div>
-              <h1 className="text-3xl sm:text-4xl break-words font-black uppercase tracking-tighter leading-none mb-3 font-headline">
+              <HeadingTag className="text-3xl sm:text-4xl break-words font-black uppercase tracking-tighter leading-none mb-3 font-headline">
                 {station.name || "UNNAMED_STATION"}
-              </h1>
+              </HeadingTag>
               <PublisherBadge pubkey={station.pubkey} />
               {station.description && (
                 <p className="mt-3 break-words text-sm font-bold uppercase tracking-wider text-on-background/60 leading-relaxed">
@@ -287,31 +296,69 @@ export const StationDetail: React.FC<StationDetailProps> = ({
           <div className="space-y-5 p-4 sm:p-5">
 
             {/* Info panel */}
-            {(station.location || (station.languages && station.languages.length > 0) || websiteHostname) && (
-              <div className="border-2 border-on-background bg-surface-container-low divide-y-2 divide-on-background">
-                {station.location && (
-                  <div className="flex items-center gap-3 px-4 py-2.5">
-                    <span className="material-symbols-outlined text-[18px] shrink-0 text-on-background/50">location_on</span>
-                    <span className="text-[11px] font-bold uppercase tracking-wider truncate">{station.location}</span>
-                  </div>
-                )}
-                {station.languages && station.languages.length > 0 && (
-                  <div className="flex items-center gap-3 px-4 py-2.5">
-                    <span className="material-symbols-outlined text-[18px] shrink-0 text-on-background/50">translate</span>
-                    <span className="text-[11px] font-bold uppercase tracking-wider truncate">{station.languages.join(" / ")}</span>
-                  </div>
-                )}
-                {websiteHostname && station.website && (
-                  <div className="flex items-center gap-3 px-4 py-2.5">
-                    <span className="material-symbols-outlined text-[18px] shrink-0 text-on-background/50">language</span>
-                    <a href={station.website} target="_blank" rel="noopener noreferrer" className="min-w-0 break-all text-[11px] font-bold uppercase tracking-wider text-primary hover:underline">
-                      {websiteHostname}
-                      <span className="material-symbols-outlined text-[12px]">open_in_new</span>
-                    </a>
-                  </div>
-                )}
-              </div>
-            )}
+            {(() => {
+              const countryCode = normalizeCountryCode(station.countryCode);
+              const locationDisplay = formatStationLocation(station.location, station.countryCode);
+              const parsedLanguages = stationLanguages(station.languages ?? []);
+              const hasLocation = Boolean(locationDisplay);
+              const hasLanguages = Boolean(station.languages && station.languages.length > 0);
+              if (!hasLocation && !hasLanguages && !websiteHostname) return null;
+              return (
+                <div className="border-2 border-on-background bg-surface-container-low divide-y-2 divide-on-background">
+                  {hasLocation && (
+                    <div className="flex items-center gap-3 px-4 py-2.5">
+                      <span className="material-symbols-outlined text-[18px] shrink-0 text-on-background/50">location_on</span>
+                      {linkGenres && countryCode ? (
+                        <Link
+                          to="/country/$code"
+                          params={{ code: countryCode }}
+                          className="text-[11px] font-bold uppercase tracking-wider underline hover:text-primary truncate"
+                          title={countryDisplayName(countryCode)}
+                        >
+                          {locationDisplay}
+                        </Link>
+                      ) : (
+                        <span className="text-[11px] font-bold uppercase tracking-wider truncate">{locationDisplay}</span>
+                      )}
+                    </div>
+                  )}
+                  {hasLanguages && (
+                    <div className="flex items-center gap-3 px-4 py-2.5">
+                      <span className="material-symbols-outlined text-[18px] shrink-0 text-on-background/50">translate</span>
+                      {linkGenres && parsedLanguages.length > 0 ? (
+                        <span className="flex flex-wrap gap-x-2 gap-y-1 text-[11px] font-bold uppercase tracking-wider">
+                          {parsedLanguages.map((lang) => (
+                            <Link
+                              key={lang.slug}
+                              to="/language/$slug"
+                              params={{ slug: lang.slug }}
+                              className="underline hover:text-primary"
+                            >
+                              {lang.name}
+                            </Link>
+                          ))}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-bold uppercase tracking-wider truncate">
+                          {parsedLanguages.length > 0
+                            ? parsedLanguages.map((l) => l.name).join(" / ")
+                            : station.languages.join(" / ")}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {websiteHostname && station.website && (
+                    <div className="flex items-center gap-3 px-4 py-2.5">
+                      <span className="material-symbols-outlined text-[18px] shrink-0 text-on-background/50">language</span>
+                      <a href={station.website} target="_blank" rel="noopener noreferrer" className="min-w-0 break-all text-[11px] font-bold uppercase tracking-wider text-primary hover:underline">
+                        {websiteHostname}
+                        <span className="material-symbols-outlined text-[12px]">open_in_new</span>
+                      </a>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Stream quality selector */}
             {sortedStreams.length > 0 && (

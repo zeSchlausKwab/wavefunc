@@ -1,4 +1,4 @@
-import Hls from "hls.js";
+import type Hls from "hls.js";
 import type { Stream } from "../nostr/domain";
 import { isTauri } from "@/config/env";
 
@@ -118,50 +118,53 @@ export async function playWithAdapter(
     throw new Error("This stream must be opened externally");
   }
 
-  // HLS via hls.js
-  if (isHlsUrl(url) && Hls.isSupported()) {
-    // Tuned for live radio robustness over latency. Most radio HLS
-    // streams aren't LL-HLS, so `lowLatencyMode` tightens buffer
-    // targets pointlessly and makes stalls more likely on jittery
-    // connections. A larger buffer gives us headroom to survive
-    // short network drops without a visible buffering state.
-    //
-    // Retry counts are kept low (1) — hls.js used to retry manifests
-    // and fragments four times each, which produced ~16 cascading
-    // console errors per failed stream on top of the supervisor's own
-    // reconnect loop. The supervisor handles retries with proper
-    // backoff and budget; hls.js only needs to surface the first
-    // fatal so we can escalate quickly.
-    const hls = new Hls({
-      enableWorker: true,
-      lowLatencyMode: false,
-      maxBufferLength: 60,
-      maxMaxBufferLength: 600,
-      fragLoadingMaxRetry: 1,
-      manifestLoadingMaxRetry: 1,
-      levelLoadingMaxRetry: 1,
-    });
-    return new Promise((resolve, reject) => {
-      hls.loadSource(url);
-      hls.attachMedia(audio);
-
-      hls.on(Hls.Events.MANIFEST_PARSED, async () => {
-        try {
-          await audio.play();
-          resolve({ hls });
-        } catch (err) {
-          hls.destroy();
-          reject(err instanceof Error ? err : new Error("Failed to play HLS"));
-        }
+  // HLS via hls.js (lazy-loaded only when playing an .m3u8 stream)
+  if (isHlsUrl(url)) {
+    const { default: HlsClass } = await import("hls.js");
+    if (HlsClass.isSupported()) {
+      // Tuned for live radio robustness over latency. Most radio HLS
+      // streams aren't LL-HLS, so `lowLatencyMode` tightens buffer
+      // targets pointlessly and makes stalls more likely on jittery
+      // connections. A larger buffer gives us headroom to survive
+      // short network drops without a visible buffering state.
+      //
+      // Retry counts are kept low (1) — hls.js used to retry manifests
+      // and fragments four times each, which produced ~16 cascading
+      // console errors per failed stream on top of the supervisor's own
+      // reconnect loop. The supervisor handles retries with proper
+      // backoff and budget; hls.js only needs to surface the first
+      // fatal so we can escalate quickly.
+      const hls = new HlsClass({
+        enableWorker: true,
+        lowLatencyMode: false,
+        maxBufferLength: 60,
+        maxMaxBufferLength: 600,
+        fragLoadingMaxRetry: 1,
+        manifestLoadingMaxRetry: 1,
+        levelLoadingMaxRetry: 1,
       });
+      return new Promise((resolve, reject) => {
+        hls.loadSource(url);
+        hls.attachMedia(audio);
 
-      hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (data.fatal) {
-          hls.destroy();
-          reject(new Error(`HLS fatal error: ${data.type}`));
-        }
+        hls.on(HlsClass.Events.MANIFEST_PARSED, async () => {
+          try {
+            await audio.play();
+            resolve({ hls });
+          } catch (err) {
+            hls.destroy();
+            reject(err instanceof Error ? err : new Error("Failed to play HLS"));
+          }
+        });
+
+        hls.on(HlsClass.Events.ERROR, (_evt, data) => {
+          if (data.fatal) {
+            hls.destroy();
+            reject(new Error(`HLS fatal error: ${data.type}`));
+          }
+        });
       });
-    });
+    }
   }
 
   // Native HLS (Safari)

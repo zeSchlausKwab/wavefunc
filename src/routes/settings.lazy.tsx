@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createLazyFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { ProfileSettings } from "@/components/settings/ProfileSettings";
 import { WalletsSettings } from "@/components/settings/WalletsSettings";
@@ -9,7 +9,7 @@ import { DesktopSettings } from "@/components/settings/DesktopSettings";
 import { isTauri } from "@/config/env";
 import { useCurrentAccount } from "@/lib/nostr/auth";
 
-export const Route = createFileRoute("/settings")({
+export const Route = createLazyFileRoute("/settings")({
   component: Settings,
 });
 
