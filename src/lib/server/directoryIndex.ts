@@ -13,20 +13,39 @@ export const DIRECTORY_REFRESH_MS = 60 * 60_000;
 function connect(path: string) {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { create: true });
-  db.exec(`
-    PRAGMA busy_timeout = 5000;
-    PRAGMA journal_mode = WAL;
-    CREATE TABLE IF NOT EXISTS stations (
-      address TEXT PRIMARY KEY, id TEXT NOT NULL, created INTEGER NOT NULL, name TEXT NOT NULL, json TEXT NOT NULL, bucket INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS stations_bucket ON stations(bucket, address);
-    CREATE TABLE IF NOT EXISTS aliases (id TEXT PRIMARY KEY, address TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS genres (slug TEXT PRIMARY KEY, name TEXT NOT NULL, count INTEGER NOT NULL, bucket INTEGER NOT NULL, search_text TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS genres_bucket ON genres(bucket, slug);
-    CREATE TABLE IF NOT EXISTS membership (slug TEXT NOT NULL, address TEXT NOT NULL, PRIMARY KEY(slug, address)) WITHOUT ROWID;
-    CREATE INDEX IF NOT EXISTS membership_address ON membership(address);
-    CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), completed INTEGER NOT NULL);
-  `);
+  try {
+    db.exec(`
+      PRAGMA busy_timeout = 5000;
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS stations (
+        address TEXT PRIMARY KEY, id TEXT NOT NULL, created INTEGER NOT NULL, name TEXT NOT NULL, json TEXT NOT NULL, bucket INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS stations_bucket ON stations(bucket, address);
+      CREATE TABLE IF NOT EXISTS aliases (id TEXT PRIMARY KEY, address TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS genres (slug TEXT PRIMARY KEY, name TEXT NOT NULL, count INTEGER NOT NULL, bucket INTEGER NOT NULL, search_text TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS genres_bucket ON genres(bucket, slug);
+      CREATE TABLE IF NOT EXISTS membership (slug TEXT NOT NULL, address TEXT NOT NULL, created INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(slug, address)) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS membership_address ON membership(address);
+      CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), completed INTEGER NOT NULL);
+    `);
+    db.exec("BEGIN IMMEDIATE");
+    const columns = db.query<{ name: string }, []>("PRAGMA table_info(membership)").all();
+    if (!columns.some(column => column.name === "created")) {
+      db.exec(`
+        ALTER TABLE membership ADD COLUMN created INTEGER NOT NULL DEFAULT 0;
+        UPDATE membership SET created = COALESCE((SELECT s.created FROM stations s WHERE s.address = membership.address), 0);
+      `);
+    }
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS genres_count_slug ON genres(count DESC, slug);
+      CREATE INDEX IF NOT EXISTS membership_slug_created ON membership(slug, created DESC, address);
+      COMMIT;
+    `);
+  } catch (error) {
+    if (db.inTransaction) db.exec("ROLLBACK");
+    db.close();
+    throw error;
+  }
   return db;
 }
 
@@ -42,7 +61,7 @@ export async function importStations(path: string, events: AsyncIterable<NostrEv
     const alias = db.prepare("INSERT OR IGNORE INTO aliases VALUES (?, ?)");
     const reset = db.prepare("DELETE FROM membership WHERE address = ?");
     const genre = db.prepare("INSERT INTO genres VALUES (?, ?, 0, ?, ?) ON CONFLICT(slug) DO UPDATE SET name = min(name, excluded.name)");
-    const member = db.prepare("INSERT OR IGNORE INTO membership VALUES (?, ?)");
+    const member = db.prepare("INSERT OR IGNORE INTO membership (slug, address, created) VALUES (?, ?, ?)");
     let skipped = 0;
     for await (const event of events) {
       if (event.kind !== 31237 || !validateEvent(event) || !/^[0-9a-f]{64}$/.test(event.id)) throw new Error("Invalid station in directory export");
@@ -63,7 +82,7 @@ export async function importStations(path: string, events: AsyncIterable<NostrEv
         if (!slug) continue;
         const name = genreDisplayName(value);
         genre.run(slug, name, sitemapBucket(slug), value.trim().replace(/\s+/gu, " ").toLowerCase().normalize("NFC"));
-        member.run(slug, address);
+        member.run(slug, address, event.created_at);
       }
     }
     db.exec(`
@@ -91,6 +110,10 @@ export function openDirectoryIndex(path: string, options: { minSitemapGenreStati
     (Number.isFinite(envMin) && envMin >= 1 ? envMin : SITEMAP_MIN_GENRE_STATIONS);
   const timestamp = db.query<{ completed: number }, []>("SELECT completed FROM snapshot WHERE id = 1");
   const completed = () => timestamp.get()?.completed ?? 0;
+  const allGenreCount = db.query<{total: number}, []>("SELECT count(*) AS total FROM genres");
+  const allListedGenres = db.query<GenreEntry, [number, number]>(`
+    SELECT slug, name, count FROM genres ORDER BY count DESC, slug LIMIT ? OFFSET ?
+  `);
   const genreCount = db.query<{total: number}, [string]>("SELECT count(*) AS total FROM genres WHERE instr(search_text, ?) > 0");
   const listedGenres = db.query<GenreEntry, [string, number, number]>(`
     SELECT slug, name, count FROM genres WHERE instr(search_text, ?) > 0 ORDER BY count DESC, slug LIMIT ? OFFSET ?
@@ -98,7 +121,7 @@ export function openDirectoryIndex(path: string, options: { minSitemapGenreStati
   const oneGenre = db.query<GenreEntry, [string]>("SELECT slug, name, count FROM genres WHERE slug = ?");
   const members = db.query<{ json: string }, [string, number]>(`
     SELECT s.json FROM membership m JOIN stations s ON s.address = m.address WHERE m.slug = ?
-    ORDER BY s.created DESC, s.address LIMIT ?
+    ORDER BY m.created DESC, m.address LIMIT ?
   `);
   const oneStation = db.query<{json: string}, [string]>("SELECT json FROM stations WHERE address = ?");
   const alias = db.query<{address: string}, [string]>("SELECT address FROM aliases WHERE id = ?");
@@ -127,9 +150,12 @@ export function openDirectoryIndex(path: string, options: { minSitemapGenreStati
       if (!completed()) return unavailable;
       const filter = query.toLowerCase().normalize("NFC");
       return db.transaction(() => {
-        const total = genreCount.get(filter)!.total;
+        const total = filter === "" ? allGenreCount.get()!.total : genreCount.get(filter)!.total;
         if (!Number.isSafeInteger(page) || page < 1 || page > Math.max(1, Math.ceil(total / GENRE_INDEX_PAGE_SIZE))) return missing;
-        const genres = listedGenres.all(filter, GENRE_INDEX_PAGE_SIZE, (page - 1) * GENRE_INDEX_PAGE_SIZE);
+        const offset = (page - 1) * GENRE_INDEX_PAGE_SIZE;
+        const genres = filter === ""
+          ? allListedGenres.all(GENRE_INDEX_PAGE_SIZE, offset)
+          : listedGenres.all(filter, GENRE_INDEX_PAGE_SIZE, offset);
         return found({ genres, total, page, query });
       })();
     },
