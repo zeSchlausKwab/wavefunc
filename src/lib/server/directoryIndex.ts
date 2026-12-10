@@ -30,29 +30,48 @@ export const DIRECTORY_SCHEMA_VERSION = 2;
 function connect(path: string) {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { create: true });
-  db.exec(`
-    PRAGMA busy_timeout = 5000;
-    PRAGMA journal_mode = WAL;
-    CREATE TABLE IF NOT EXISTS stations (
-      address TEXT PRIMARY KEY, id TEXT NOT NULL, created INTEGER NOT NULL, name TEXT NOT NULL, json TEXT NOT NULL, bucket INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS stations_bucket ON stations(bucket, address);
-    CREATE INDEX IF NOT EXISTS stations_created ON stations(created DESC, address);
-    CREATE TABLE IF NOT EXISTS aliases (id TEXT PRIMARY KEY, address TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS genres (slug TEXT PRIMARY KEY, name TEXT NOT NULL, count INTEGER NOT NULL, bucket INTEGER NOT NULL, search_text TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS genres_bucket ON genres(bucket, slug);
-    CREATE TABLE IF NOT EXISTS membership (slug TEXT NOT NULL, address TEXT NOT NULL, PRIMARY KEY(slug, address)) WITHOUT ROWID;
-    CREATE INDEX IF NOT EXISTS membership_address ON membership(address);
-    CREATE TABLE IF NOT EXISTS countries (code TEXT PRIMARY KEY, name TEXT NOT NULL, count INTEGER NOT NULL, bucket INTEGER NOT NULL, search_text TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS countries_bucket ON countries(bucket, code);
-    CREATE TABLE IF NOT EXISTS country_membership (code TEXT NOT NULL, address TEXT NOT NULL, PRIMARY KEY(code, address)) WITHOUT ROWID;
-    CREATE INDEX IF NOT EXISTS country_membership_address ON country_membership(address);
-    CREATE TABLE IF NOT EXISTS languages (slug TEXT PRIMARY KEY, name TEXT NOT NULL, count INTEGER NOT NULL, bucket INTEGER NOT NULL, search_text TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS languages_bucket ON languages(bucket, slug);
-    CREATE TABLE IF NOT EXISTS language_membership (slug TEXT NOT NULL, address TEXT NOT NULL, PRIMARY KEY(slug, address)) WITHOUT ROWID;
-    CREATE INDEX IF NOT EXISTS language_membership_address ON language_membership(address);
-    CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), completed INTEGER NOT NULL);
-  `);
+  try {
+    db.exec(`
+      PRAGMA busy_timeout = 5000;
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS stations (
+        address TEXT PRIMARY KEY, id TEXT NOT NULL, created INTEGER NOT NULL, name TEXT NOT NULL, json TEXT NOT NULL, bucket INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS stations_bucket ON stations(bucket, address);
+      CREATE INDEX IF NOT EXISTS stations_created ON stations(created DESC, address);
+      CREATE TABLE IF NOT EXISTS aliases (id TEXT PRIMARY KEY, address TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS genres (slug TEXT PRIMARY KEY, name TEXT NOT NULL, count INTEGER NOT NULL, bucket INTEGER NOT NULL, search_text TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS genres_bucket ON genres(bucket, slug);
+      CREATE TABLE IF NOT EXISTS membership (slug TEXT NOT NULL, address TEXT NOT NULL, created INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(slug, address)) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS membership_address ON membership(address);
+      CREATE TABLE IF NOT EXISTS countries (code TEXT PRIMARY KEY, name TEXT NOT NULL, count INTEGER NOT NULL, bucket INTEGER NOT NULL, search_text TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS countries_bucket ON countries(bucket, code);
+      CREATE TABLE IF NOT EXISTS country_membership (code TEXT NOT NULL, address TEXT NOT NULL, PRIMARY KEY(code, address)) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS country_membership_address ON country_membership(address);
+      CREATE TABLE IF NOT EXISTS languages (slug TEXT PRIMARY KEY, name TEXT NOT NULL, count INTEGER NOT NULL, bucket INTEGER NOT NULL, search_text TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS languages_bucket ON languages(bucket, slug);
+      CREATE TABLE IF NOT EXISTS language_membership (slug TEXT NOT NULL, address TEXT NOT NULL, PRIMARY KEY(slug, address)) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS language_membership_address ON language_membership(address);
+      CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), completed INTEGER NOT NULL);
+    `);
+    db.exec("BEGIN IMMEDIATE");
+    const columns = db.query<{ name: string }, []>("PRAGMA table_info(membership)").all();
+    if (!columns.some(column => column.name === "created")) {
+      db.exec(`
+        ALTER TABLE membership ADD COLUMN created INTEGER NOT NULL DEFAULT 0;
+        UPDATE membership SET created = COALESCE((SELECT s.created FROM stations s WHERE s.address = membership.address), 0);
+      `);
+    }
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS genres_count_slug ON genres(count DESC, slug);
+      CREATE INDEX IF NOT EXISTS membership_slug_created ON membership(slug, created DESC, address);
+      COMMIT;
+    `);
+  } catch (error) {
+    if (db.inTransaction) db.exec("ROLLBACK");
+    db.close();
+    throw error;
+  }
   return db;
 }
 
@@ -73,7 +92,7 @@ export async function importStations(path: string, events: AsyncIterable<NostrEv
     const resetCountries = db.prepare("DELETE FROM country_membership WHERE address = ?");
     const resetLanguages = db.prepare("DELETE FROM language_membership WHERE address = ?");
     const genre = db.prepare("INSERT INTO genres VALUES (?, ?, 0, ?, ?) ON CONFLICT(slug) DO UPDATE SET name = min(name, excluded.name)");
-    const member = db.prepare("INSERT OR IGNORE INTO membership VALUES (?, ?)");
+    const member = db.prepare("INSERT OR IGNORE INTO membership (slug, address, created) VALUES (?, ?, ?)");
     const country = db.prepare("INSERT INTO countries VALUES (?, ?, 0, ?, ?) ON CONFLICT(code) DO UPDATE SET name = excluded.name, search_text = excluded.search_text");
     const countryMember = db.prepare("INSERT OR IGNORE INTO country_membership VALUES (?, ?)");
     const language = db.prepare("INSERT INTO languages VALUES (?, ?, 0, ?, ?) ON CONFLICT(slug) DO UPDATE SET name = min(name, excluded.name)");
@@ -116,7 +135,7 @@ export async function importStations(path: string, events: AsyncIterable<NostrEv
           if (!slug) continue;
           const displayName = genreDisplayName(value);
           genre.run(slug, displayName, sitemapBucket(slug), value.trim().replace(/\s+/gu, " ").toLowerCase().normalize("NFC"));
-          member.run(slug, address);
+          member.run(slug, address, event.created_at);
         } else if (tag === "l" && value && !isNoiseLanguageLabel(value)) {
           const slug = languageSlug(value);
           if (!slug) continue;
@@ -185,6 +204,10 @@ export function openDirectoryIndex(
   const completed = () => timestamp.get()?.completed ?? 0;
   const needsUpgrade = () => (schemaVersion.get()?.user_version ?? 0) < DIRECTORY_SCHEMA_VERSION;
 
+  const allGenreCount = db.query<{ total: number }, []>("SELECT count(*) AS total FROM genres");
+  const allListedGenres = db.query<GenreEntry, [number, number]>(`
+    SELECT slug, name, count FROM genres ORDER BY count DESC, slug LIMIT ? OFFSET ?
+  `);
   const genreCount = db.query<{ total: number }, [string]>("SELECT count(*) AS total FROM genres WHERE instr(search_text, ?) > 0");
   const listedGenres = db.query<GenreEntry, [string, number, number]>(`
     SELECT slug, name, count FROM genres WHERE instr(search_text, ?) > 0 ORDER BY count DESC, slug LIMIT ? OFFSET ?
@@ -192,7 +215,7 @@ export function openDirectoryIndex(
   const oneGenre = db.query<GenreEntry, [string]>("SELECT slug, name, count FROM genres WHERE slug = ?");
   const genreMembers = db.query<{ json: string }, [string, number, number]>(`
     SELECT s.json FROM membership m JOIN stations s ON s.address = m.address WHERE m.slug = ?
-    ORDER BY s.created DESC, s.address LIMIT ? OFFSET ?
+    ORDER BY m.created DESC, m.address LIMIT ? OFFSET ?
   `);
 
   const countryCount = db.query<{ total: number }, [string]>("SELECT count(*) AS total FROM countries WHERE instr(search_text, ?) > 0");
@@ -221,7 +244,7 @@ export function openDirectoryIndex(
   const relatedByGenre = db.query<{ address: string; json: string }, [string, string, number]>(`
     SELECT s.address, s.json FROM membership m JOIN stations s ON s.address = m.address
     WHERE m.slug = ? AND s.address <> ?
-    ORDER BY s.created DESC, s.address LIMIT ?
+    ORDER BY m.created DESC, m.address LIMIT ?
   `);
   const relatedByCountry = db.query<{ address: string; json: string }, [string, string, number]>(`
     SELECT s.address, s.json FROM country_membership m JOIN stations s ON s.address = m.address
@@ -307,9 +330,12 @@ export function openDirectoryIndex(
       if (!completed()) return unavailable;
       const filter = query.toLowerCase().normalize("NFC");
       return db.transaction(() => {
-        const total = genreCount.get(filter)!.total;
+        const total = filter === "" ? allGenreCount.get()!.total : genreCount.get(filter)!.total;
         if (!Number.isSafeInteger(page) || page < 1 || page > Math.max(1, Math.ceil(total / GENRE_INDEX_PAGE_SIZE))) return missing;
-        const genres = listedGenres.all(filter, GENRE_INDEX_PAGE_SIZE, (page - 1) * GENRE_INDEX_PAGE_SIZE);
+        const offset = (page - 1) * GENRE_INDEX_PAGE_SIZE;
+        const genres = filter === ""
+          ? allListedGenres.all(GENRE_INDEX_PAGE_SIZE, offset)
+          : listedGenres.all(filter, GENRE_INDEX_PAGE_SIZE, offset);
         return found({ genres, total, page, query });
       })();
     },
