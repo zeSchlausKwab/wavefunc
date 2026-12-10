@@ -198,6 +198,17 @@ describe("public HTML and share previews", () => {
     expect(html).not.toContain("[object Object]");
   });
 
+  test("station whose description merely repeats its name gets an enriched fallback description", () => {
+    const thin = finalizeEvent({
+      kind: 31237,
+      created_at: 44,
+      tags: [["d", "thin"], ["name", "Exclusively James Blunt"], ["countryCode", "GB"], ["c", "pop", "genre"], ["l", "en"]],
+      content: JSON.stringify({ description: "Exclusively James Blunt", streams: [{ url: "https://stream.example/thin" }] }),
+    }, secret);
+    const html = renderPublicPage(shell, { kind: "station", event: thin });
+    expect(html).toContain('name="description" content="Listen to Exclusively James Blunt (Pop) live internet radio from United Kingdom in English on Nostr via WaveFunc Radio."');
+  });
+
   test("missing or unavailable pages keep their own state and cannot inherit the homepage canonical", () => {
     const previous = renderPublicPage(shell, { kind: "station", event: station });
     for (const kind of ["not-found", "unavailable"] as const) {

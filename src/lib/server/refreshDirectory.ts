@@ -4,6 +4,7 @@ import { createInterface } from "node:readline";
 import { spawn } from "node:child_process";
 import type { NostrEvent } from "nostr-tools/pure";
 import { directoryPath, DIRECTORY_REFRESH_MS, importStations } from "./directoryIndex";
+import { submitIndexNowUrls } from "./indexNow";
 
 export const exporterPath = () => process.env.PUBLIC_DIRECTORY_EXPORTER ?? resolve("relay/relay");
 const lmdbPath = () => process.env.PUBLIC_DIRECTORY_LMDB ?? resolve("data/events");
@@ -47,8 +48,24 @@ export function scheduleDirectoryRefresh(lastCompleted: () => number, needsUpgra
 
 if (import.meta.main) {
   // PM2 loads the web entry using require(), including this shared scheduler.
-  importStations(directoryPath(), exportStations()).then(result => {
-    console.log("Refreshed station directory:", result);
+  importStations(directoryPath(), exportStations()).then(async result => {
+    console.log("Refreshed station directory:", {
+      stations: result.stations,
+      genres: result.genres,
+      countries: result.countries,
+      languages: result.languages,
+      skipped: result.skipped,
+      changed: result.changedAddresses.length,
+    });
+    if (process.env.NODE_ENV === "production" && result.changedAddresses.length > 0) {
+      try {
+        const urls = ["/", ...result.changedAddresses.map((address) => "/station/" + address)];
+        const ping = await submitIndexNowUrls(urls);
+        console.log("IndexNow delta notification:", ping);
+      } catch (error) {
+        console.warn("IndexNow delta notification failed (non-fatal):", error);
+      }
+    }
   }).catch(error => {
     console.error("Station directory export failed", error);
     process.exitCode = 1;

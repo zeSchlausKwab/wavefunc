@@ -7,6 +7,7 @@ import { countryPath, languagePath, normalizeCountryCode } from "../taxonomy";
 import { parseStationEvent } from "../nostr/domain/station";
 import { readRecentStationTracks } from "./stationTrackHistory";
 import { serveSitemap } from "./sitemaps";
+import { serveIndexNowKey } from "./indexNow";
 
 type RouteCatalog = Pick<PublicCatalog, "station" | "profile" | "collection" | "genre" | "genres" | "sitemapBuckets" | "sitemapPaths"> &
   Partial<Pick<PublicCatalog, "country" | "countries" | "language" | "languages" | "recentStations" | "relatedStations" | "topCountries" | "topLanguages">>;
@@ -129,6 +130,8 @@ export async function servePublicRoute(req: Request, catalog: RouteCatalog, getS
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "X-Content-Type-Options": "nosniff",
   });
+  const indexNowKey = serveIndexNowKey(req);
+  if (indexNowKey) return indexNowKey;
   const sitemap = await serveSitemap(req, catalog);
   if (sitemap) return sitemap;
   const routePath = json ? path.slice(apiPrefix.length) : path;

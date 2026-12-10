@@ -236,12 +236,17 @@ export function describePublicPage(page: PublicPage): PublicPageMetadata {
       const countryName = code ? countryDisplayName(code) : "";
       const locationText = formatStationLocation(station.location, station.countryCode);
       const title = buildStationTitle(name, genres[0]?.name, countryName);
-      const description = text(station.description) || buildStationFallbackDescription(
-        name,
-        genres.map((g) => g.name),
-        locationText,
-        languages.map((l) => l.name),
-      );
+      const rawDescription = text(station.description);
+      const isDuplicateName = rawDescription.toLowerCase() === name.toLowerCase();
+      const description =
+        rawDescription && !isDuplicateName
+          ? rawDescription
+          : buildStationFallbackDescription(
+              name,
+              genres.map((g) => g.name),
+              locationText,
+              languages.map((l) => l.name),
+            );
       return metadata(name, title, description, publicStationPath(page.event), publicWebUrl(station.thumbnail));
     }
     case "collection": {

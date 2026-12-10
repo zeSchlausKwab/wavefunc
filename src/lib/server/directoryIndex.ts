@@ -62,6 +62,7 @@ export async function importStations(path: string, events: AsyncIterable<NostrEv
   const db = connect(path);
   try {
     const previousSchemaVersion = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
+    const hadPriorSnapshot = (db.query<{ completed: number }, []>("SELECT completed FROM snapshot WHERE id = 1").get()?.completed ?? 0) > 0;
     const forceTaxonomyRebuild = previousSchemaVersion < DIRECTORY_SCHEMA_VERSION;
     db.exec("BEGIN IMMEDIATE; CREATE TEMP TABLE seen (address TEXT PRIMARY KEY) WITHOUT ROWID");
     const mark = db.prepare("INSERT OR IGNORE INTO seen VALUES (?)");
@@ -78,6 +79,7 @@ export async function importStations(path: string, events: AsyncIterable<NostrEv
     const language = db.prepare("INSERT INTO languages VALUES (?, ?, 0, ?, ?) ON CONFLICT(slug) DO UPDATE SET name = min(name, excluded.name)");
     const languageMember = db.prepare("INSERT OR IGNORE INTO language_membership VALUES (?, ?)");
     let skipped = 0;
+    const changedAddresses = new Set<string>();
     for await (const event of events) {
       if (event.kind !== 31237 || !validateEvent(event) || !/^[0-9a-f]{64}$/.test(event.id)) throw new Error("Invalid station in directory export");
       const d = event.tags.find(([tag]) => tag === "d")?.[1];
@@ -88,6 +90,7 @@ export async function importStations(path: string, events: AsyncIterable<NostrEv
       if (event.id === old?.id && !forceTaxonomyRebuild) continue;
       alias.run(event.id, address);
       if (!first && old && (old.created > event.created_at || (old.created === event.created_at && old.id < event.id))) continue;
+      if (hadPriorSnapshot && event.id !== old?.id) changedAddresses.add(address);
       const name = event.tags.find(([tag]) => tag === "name")?.[1] ?? "";
       put.run(address, event.id, event.created_at, name, JSON.stringify(event), sitemapBucket(address));
       resetGenres.run(address);
@@ -128,6 +131,12 @@ export async function importStations(path: string, events: AsyncIterable<NostrEv
         }
       }
     }
+    if (hadPriorSnapshot) {
+      const removed = db
+        .query<{ address: string }, []>("SELECT address FROM stations WHERE address NOT IN (SELECT address FROM seen)")
+        .all();
+      for (const row of removed) changedAddresses.add(row.address);
+    }
     db.exec(`
       DELETE FROM membership WHERE address NOT IN (SELECT address FROM seen);
       DELETE FROM country_membership WHERE address NOT IN (SELECT address FROM seen);
@@ -146,7 +155,7 @@ export async function importStations(path: string, events: AsyncIterable<NostrEv
       "SELECT (SELECT count(*) FROM stations) AS stations, (SELECT count(*) FROM genres) AS genres, (SELECT count(*) FROM countries) AS countries, (SELECT count(*) FROM languages) AS languages",
     ).get()!;
     db.exec("COMMIT");
-    return { ...counts, skipped };
+    return { ...counts, skipped, changedAddresses: Array.from(changedAddresses) };
   } catch (error) {
     if (db.inTransaction) db.exec("ROLLBACK");
     throw error;
