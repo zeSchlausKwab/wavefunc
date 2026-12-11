@@ -34,6 +34,7 @@ class PlayerViewModel extends ChangeNotifier {
   Timer? _nip38RefreshTimer;
   String? _sessionId;
   int _pollToken = 0;
+  bool _appInForeground = true;
   bool _nip38Active = false;
   String? _lastNip38Fingerprint;
 
@@ -182,28 +183,43 @@ class PlayerViewModel extends ChangeNotifier {
 
   void setSleepTimer(Duration? duration) => _engine.setSleepTimer(duration);
 
+  /// Adjusts background metadata enrichment cadence when the screen turns off
+  /// or the app moves to the background. ExoPlayer's inline ICY StreamTitle
+  /// stream continues updating Bluetooth/lock-screen track info instantaneously
+  /// without extra network wakeups, while relaxing ContextVM polling reduces
+  /// background battery drain on tablets and phones.
+  void setAppInForeground(bool inForeground) {
+    if (_appInForeground == inForeground) return;
+    _appInForeground = inForeground;
+    if (_snapshot.isPlaying) {
+      _startMetadataPolling(immediate: inForeground);
+    }
+  }
+
   /// Called when the app returns to foreground (e.g. after swiping away and
   /// reopening from the Pixel media notification or launcher) so UI state and
   /// metadata polling stay strictly synced with the background audio handler.
   void handleAppResumed() {
+    _appInForeground = true;
     final latest = _engine.currentSnapshot;
     _snapshot = latest;
     notifyListeners();
     if (latest.isPlaying) {
-      if (_metadataPollTimer == null || !_metadataPollTimer!.isActive) {
-        _startMetadataPolling();
-      } else {
-        unawaited(_pollMetadataOnce());
-      }
+      _startMetadataPolling(immediate: true);
     }
   }
 
-  void _startMetadataPolling() {
+  void _startMetadataPolling({bool immediate = true}) {
     _stopMetadataPolling();
     _pollToken++;
-    unawaited(_pollMetadataOnce());
+    if (immediate) {
+      unawaited(_pollMetadataOnce());
+    }
+    final interval = _appInForeground
+        ? const Duration(seconds: 20)
+        : const Duration(seconds: 90);
     _metadataPollTimer = Timer.periodic(
-      const Duration(seconds: 20),
+      interval,
       (_) => unawaited(_pollMetadataOnce()),
     );
   }

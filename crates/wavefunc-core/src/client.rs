@@ -115,10 +115,13 @@ impl WavefuncCore {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 
-        // Live radio streams must NOT have a total request timeout.
+        // Live radio streams must NOT have a total request timeout, but MUST
+        // enable TCP keepalive so dead Wi-Fi/NAT sockets are detected promptly
+        // when the device screen is off instead of stalling playback forever.
         let stream_http = reqwest::Client::builder()
-            .user_agent("WaveFunc Radio Native/0.2.0")
+            .user_agent("WaveFunc Radio Native/0.2.7")
             .connect_timeout(Duration::from_secs(12))
+            .tcp_keepalive(Duration::from_secs(20))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 

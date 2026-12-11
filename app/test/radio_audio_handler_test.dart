@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:wavefunc_app/data/services/radio_audio_handler.dart';
@@ -11,6 +12,7 @@ import 'package:wavefunc_app/domain/models/station.dart';
 class _RecordingKeepAlive extends PlaybackKeepAliveBridge {
   final List<bool> activeCalls = [];
   int permissionRequests = 0;
+  VoidCallback? networkListener;
 
   @override
   Future<void> setActive(bool active) async {
@@ -21,6 +23,13 @@ class _RecordingKeepAlive extends PlaybackKeepAliveBridge {
   Future<void> requestNotificationPermission() async {
     permissionRequests++;
   }
+
+  @override
+  void setNetworkAvailableListener(VoidCallback? onNetworkAvailable) {
+    networkListener = onNetworkAvailable;
+  }
+
+  void triggerNetworkAvailable() => networkListener?.call();
 }
 
 class _FakeJustAudioPlayer implements AudioPlayer {
@@ -357,6 +366,79 @@ void main() {
       final keepXml = keepFile.readAsStringSync();
       expect(keepXml, contains('@drawable/audio_service_*'));
       expect(keepXml, contains('@drawable/ic_stat_wavefunc'));
+
+      // Verify Android keep-alive uses WIFI_MODE_FULL_HIGH_PERF (stays active
+      // with screen OFF) rather than WIFI_MODE_FULL_LOW_LATENCY (disabled on
+      // screen off by Android WifiLockManager).
+      final keepAliveKt = File(
+        'android/app/src/main/kotlin/live/wavefunc/wavefunc_app/AndroidPlaybackKeepAlive.kt',
+      ).readAsStringSync();
+      expect(keepAliveKt, contains('WifiManager.WIFI_MODE_FULL_HIGH_PERF'));
+      expect(keepAliveKt, contains('isIgnoringBatteryOptimizations'));
+      expect(keepAliveKt, contains('ConnectivityManager.NetworkCallback'));
+    },
+  );
+
+  test(
+    'stalled buffering watchdog automatically reconnects live radio during screen-off hiccups',
+    () async {
+      final player = _FakeJustAudioPlayer();
+      final keepAlive = _RecordingKeepAlive();
+      final handler = RadioAudioHandler(
+        player: player,
+        keepAlive: keepAlive,
+        bindAudioSession: false,
+        bufferingStallTimeout: const Duration(milliseconds: 40),
+        reconnectDelays: const [Duration(milliseconds: 20)],
+      );
+
+      await handler.playStation(_testStation);
+      await Future<void>.delayed(Duration.zero);
+      expect(player.setUrlCalls, 1);
+      expect(handler.currentSnapshot.phase, PlayerPhase.playing);
+
+      // Simulate ExoPlayer stuck buffering indefinitely after Wi-Fi sleep
+      player.emitPlayerState(true, ProcessingState.buffering);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+
+      // Watchdog must have triggered reconnect and re-tuned the stream cleanly
+      expect(player.setUrlCalls, greaterThanOrEqualTo(2));
+      expect(handler.currentSnapshot.phase, PlayerPhase.playing);
+      expect(keepAlive.activeCalls.last, isTrue);
+
+      await handler.disposeEngine();
+    },
+  );
+
+  test(
+    'onNetworkAvailable immediately recovers a reconnecting stream without waiting for backoff',
+    () async {
+      final player = _FakeJustAudioPlayer();
+      final keepAlive = _RecordingKeepAlive();
+      final handler = RadioAudioHandler(
+        player: player,
+        keepAlive: keepAlive,
+        bindAudioSession: false,
+        reconnectDelays: const [Duration(seconds: 60)],
+      );
+
+      await handler.playStation(_testStation);
+      await Future<void>.delayed(Duration.zero);
+      expect(player.setUrlCalls, 1);
+
+      // Stream drops -> schedules a long 60s backoff
+      player.emitPlayerState(false, ProcessingState.completed);
+      await Future<void>.delayed(Duration.zero);
+      expect(handler.currentSnapshot.phase, PlayerPhase.reconnecting);
+
+      // Android ConnectivityManager reports Wi-Fi is back -> instant re-tune
+      keepAlive.triggerNetworkAvailable();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(player.setUrlCalls, 2);
+      expect(handler.currentSnapshot.phase, PlayerPhase.playing);
+      expect(keepAlive.activeCalls.last, isTrue);
+
+      await handler.disposeEngine();
     },
   );
 }

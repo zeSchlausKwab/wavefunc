@@ -83,6 +83,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       widget.playerViewModel.handleAppResumed();
       unawaited(widget.discoverViewModel.handleAppResumed());
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      widget.playerViewModel.setAppInForeground(false);
     }
   }
 

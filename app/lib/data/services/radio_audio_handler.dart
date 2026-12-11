@@ -31,9 +31,10 @@ abstract class RadioPlaybackEngine {
   Future<void> disposeEngine();
 }
 
-/// Platform bridge to `AndroidPlaybackKeepAlive` (`WakeLock` + `WifiLock` +
-/// runtime `POST_NOTIFICATIONS` on Android 13+). No-op outside Android or in
-/// unit tests without platform bindings.
+/// Platform bridge to `AndroidPlaybackKeepAlive` (`WakeLock` +
+/// `WIFI_MODE_FULL_HIGH_PERF` `WifiLock` + `ConnectivityManager` recovery +
+/// runtime `POST_NOTIFICATIONS` + battery-optimization exemption). No-op
+/// outside Android or in unit tests without platform bindings.
 class PlaybackKeepAliveBridge {
   const PlaybackKeepAliveBridge();
 
@@ -59,6 +60,47 @@ class PlaybackKeepAliveBridge {
       // Safe no-op in headless/test environments.
     }
   }
+
+  Future<bool> isIgnoringBatteryOptimizations() async {
+    if (kIsWeb || !Platform.isAndroid) return true;
+    try {
+      final result = await _channel.invokeMethod<bool>(
+        'isIgnoringBatteryOptimizations',
+      );
+      return result ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<bool> requestIgnoreBatteryOptimizations() async {
+    if (kIsWeb || !Platform.isAndroid) return true;
+    try {
+      final result = await _channel.invokeMethod<bool>(
+        'requestIgnoreBatteryOptimizations',
+      );
+      return result ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void setNetworkAvailableListener(VoidCallback? onNetworkAvailable) {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      if (onNetworkAvailable == null) {
+        _channel.setMethodCallHandler(null);
+      } else {
+        _channel.setMethodCallHandler((call) async {
+          if (call.method == 'onNetworkAvailable') {
+            onNetworkAvailable();
+          }
+        });
+      }
+    } catch (_) {
+      // Safe no-op in headless/test environments.
+    }
+  }
 }
 
 /// Native background radio playback handler powered by `audio_service` + `just_audio`.
@@ -79,29 +121,48 @@ class RadioAudioHandler extends BaseAudioHandler
     this._keepAlive = const PlaybackKeepAliveBridge(),
     bool bindAudioSession = true,
     this._setUrlTimeout = const Duration(seconds: 15),
-  }) : _player = player ??
+    this._bufferingStallTimeout = const Duration(seconds: 20),
+    List<Duration>? reconnectDelays,
+  })  : _reconnectDelays = reconnectDelays ?? _defaultReconnectDelays,
+        _player = player ??
             AudioPlayer(
-              userAgent: 'WaveFunc Radio Native/0.2.5',
+              userAgent: 'WaveFunc Radio Native/0.2.7',
               handleInterruptions: false,
               useProxyForRequestHeaders: kIsWeb || !Platform.isAndroid,
             ) {
     _bindPlayerStreams();
+    _keepAlive.setNetworkAvailableListener(_handleNetworkAvailable);
     if (bindAudioSession) {
       unawaited(_bindAudioSession());
     }
   }
 
-  static const _reconnectDelays = <Duration>[
+  /// Capped backoff spanning ~10 minutes so transient tablet Wi-Fi sleeps or
+  /// router handoffs while the screen is off never permanently kill radio.
+  static const _defaultReconnectDelays = <Duration>[
     Duration(seconds: 2),
     Duration(seconds: 4),
     Duration(seconds: 8),
     Duration(seconds: 15),
-    Duration(seconds: 25),
+    Duration(seconds: 30),
+    Duration(seconds: 30),
+    Duration(seconds: 30),
+    Duration(seconds: 45),
+    Duration(seconds: 45),
+    Duration(seconds: 60),
+    Duration(seconds: 60),
+    Duration(seconds: 60),
+    Duration(seconds: 60),
+    Duration(seconds: 60),
+    Duration(seconds: 60),
+    Duration(seconds: 60),
   ];
 
+  final List<Duration> _reconnectDelays;
   final AudioPlayer _player;
   final PlaybackKeepAliveBridge _keepAlive;
   final Duration _setUrlTimeout;
+  final Duration _bufferingStallTimeout;
   final _snapshotController = StreamController<PlayerSnapshot>.broadcast();
   PlayerSnapshot _snapshot = const PlayerSnapshot();
 
@@ -115,6 +176,7 @@ class RadioAudioHandler extends BaseAudioHandler
   Timer? _sleepTimer;
   Timer? _sleepTicker;
   Timer? _reconnectTimer;
+  Timer? _bufferingWatchdogTimer;
   Timer? _mediaStateSyncTimer;
 
   int _generation = 0;
@@ -256,6 +318,13 @@ class RadioAudioHandler extends BaseAudioHandler
       if (phase == PlayerPhase.playing) {
         _reconnectAttempt = 0;
         _cancelReconnectTimer();
+        _cancelBufferingWatchdog();
+      } else if ((phase == PlayerPhase.buffering || phase == PlayerPhase.loading) &&
+          _shouldBePlaying &&
+          _isLiveRadio) {
+        _armBufferingWatchdog();
+      } else {
+        _cancelBufferingWatchdog();
       }
       if (phase != _snapshot.phase) {
         _emit(
@@ -470,9 +539,46 @@ class RadioAudioHandler extends BaseAudioHandler
     _reconnectTimer = null;
   }
 
+  void _cancelBufferingWatchdog() {
+    _bufferingWatchdogTimer?.cancel();
+    _bufferingWatchdogTimer = null;
+  }
+
+  void _armBufferingWatchdog() {
+    if (_bufferingWatchdogTimer?.isActive ?? false) return;
+    final gen = _generation;
+    _bufferingWatchdogTimer = Timer(_bufferingStallTimeout, () {
+      _bufferingWatchdogTimer = null;
+      if (gen != _generation || !_shouldBePlaying || !_isLiveRadio) return;
+      if (_snapshot.phase == PlayerPhase.buffering ||
+          _snapshot.phase == PlayerPhase.loading) {
+        _scheduleReconnect('Stream stalled — reconnecting...');
+      }
+    });
+  }
+
+  void _handleNetworkAvailable() {
+    final station = _snapshot.station;
+    if (station == null || station.streams.isEmpty || !_isLiveRadio) return;
+    if (!_shouldBePlaying) return;
+    final needsRecovery = _snapshot.phase == PlayerPhase.reconnecting ||
+        _snapshot.phase == PlayerPhase.buffering ||
+        _snapshot.phase == PlayerPhase.loading ||
+        _snapshot.phase == PlayerPhase.failed;
+    if (!needsRecovery) return;
+
+    _cancelReconnectTimer();
+    _cancelBufferingWatchdog();
+    _reconnectAttempt = 0;
+    final gen = ++_generation;
+    final idx = _snapshot.streamIndex.clamp(0, station.streams.length - 1);
+    unawaited(_attemptStream(station, idx, gen, clearMetadata: false));
+  }
+
   @override
   Future<void> playStation(Station station, {int streamIndex = 0}) async {
     _cancelReconnectTimer();
+    _cancelBufferingWatchdog();
     _resumeAfterInterruption = false;
     _isDucked = false;
 
@@ -626,6 +732,7 @@ class RadioAudioHandler extends BaseAudioHandler
     final gen = _generation;
 
     _cancelReconnectTimer();
+    _cancelBufferingWatchdog();
     _emit(
       _snapshot.copyWith(
         phase: PlayerPhase.reconnecting,
@@ -739,6 +846,7 @@ class RadioAudioHandler extends BaseAudioHandler
     _generation++;
     _shouldBePlaying = false;
     _cancelReconnectTimer();
+    _cancelBufferingWatchdog();
     if (clearResumeAfterInterruption) {
       _resumeAfterInterruption = false;
     }
@@ -773,6 +881,7 @@ class RadioAudioHandler extends BaseAudioHandler
     _mediaStateSyncTimer?.cancel();
     _mediaStateSyncTimer = null;
     _cancelReconnectTimer();
+    _cancelBufferingWatchdog();
     setSleepTimer(null);
     try {
       await _player.stop();
@@ -877,8 +986,10 @@ class RadioAudioHandler extends BaseAudioHandler
   @override
   Future<void> disposeEngine() async {
     _shouldBePlaying = false;
+    _keepAlive.setNetworkAvailableListener(null);
     _mediaStateSyncTimer?.cancel();
     _cancelReconnectTimer();
+    _cancelBufferingWatchdog();
     _sleepTimer?.cancel();
     _sleepTicker?.cancel();
     await _keepAlive.setActive(false);

@@ -1,12 +1,22 @@
 package live.wavefunc.wavefunc_app
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.plugin.common.BinaryMessenger
@@ -14,20 +24,30 @@ import io.flutter.plugin.common.MethodChannel
 import java.lang.ref.WeakReference
 
 /**
- * Holds Android CPU (`PARTIAL_WAKE_LOCK`) and Wi-Fi (`WifiLock`) locks while
- * live radio playback is active, and handles runtime `POST_NOTIFICATIONS`
- * permission requests on Android 13+ so the status bar icon and Pixel Quick
- * Settings media controls are always visible.
+ * Keeps live internet radio playback reliable with the screen off and across
+ * aggressive OEM power managers (Lenovo ZUI, Samsung, Xiaomi, etc.):
  *
- * Locks are attached to the application context so they survive swiping
- * `MainActivity` out of Android Recents while `AudioService` keeps playing.
+ * 1. Holds an app-context `PARTIAL_WAKE_LOCK` + `WIFI_MODE_FULL_HIGH_PERF`
+ *    `WifiLock` while playing. Critically, `WIFI_MODE_FULL_HIGH_PERF` remains
+ *    active with the screen OFF for foreground services, whereas
+ *    `WIFI_MODE_FULL_LOW_LATENCY` is deactivated by Android as soon as the
+ *    screen turns off.
+ * 2. Registers a `ConnectivityManager.NetworkCallback` while active to notify
+ *    Dart immediately when Wi-Fi/cellular connectivity returns after a sleep
+ *    hiccup or router handoff.
+ * 3. Handles Android 13+ runtime `POST_NOTIFICATIONS` requests and exposes
+ *    battery-optimization exemption status + 1-tap system request dialog.
  */
 object AndroidPlaybackKeepAlive {
     private const val CHANNEL = "live.wavefunc.app/playback_keepalive"
     private const val REQ_POST_NOTIFICATIONS = 5601
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var methodChannel: MethodChannel? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var networkLostSinceAcquire = false
     private var activityRef: WeakReference<Activity>? = null
     private var notificationPromptedThisProcess = false
 
@@ -43,7 +63,9 @@ object AndroidPlaybackKeepAlive {
 
     fun register(context: Context, messenger: BinaryMessenger) {
         val appContext = context.applicationContext
-        MethodChannel(messenger, CHANNEL).setMethodCallHandler { call, result ->
+        val channel = MethodChannel(messenger, CHANNEL)
+        methodChannel = channel
+        channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "setActive" -> {
                     val active = call.argument<Boolean>("active") ?: false
@@ -57,6 +79,14 @@ object AndroidPlaybackKeepAlive {
                     result.success(granted)
                 }
 
+                "isIgnoringBatteryOptimizations" -> {
+                    result.success(isIgnoringBatteryOptimizations(appContext))
+                }
+
+                "requestIgnoreBatteryOptimizations" -> {
+                    result.success(requestIgnoreBatteryOptimizations(appContext))
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -66,7 +96,9 @@ object AndroidPlaybackKeepAlive {
     fun setLocksActive(context: Context, active: Boolean) {
         if (active) {
             acquireLocks(context)
+            registerNetworkCallback(context)
         } else {
+            unregisterNetworkCallback(context)
             releaseLocks()
         }
     }
@@ -93,12 +125,14 @@ object AndroidPlaybackKeepAlive {
         try {
             if (wifiLock == null) {
                 val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                }
-                wifiLock = wm?.createWifiLock(mode, "live.wavefunc.app:radio_wifi")?.apply {
+                // Always use WIFI_MODE_FULL_HIGH_PERF: Android disables
+                // WIFI_MODE_FULL_LOW_LATENCY as soon as the screen turns off,
+                // whereas HIGH_PERF keeps the Wi-Fi radio active for foreground
+                // services while the screen is off.
+                wifiLock = wm?.createWifiLock(
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+                    "live.wavefunc.app:radio_wifi",
+                )?.apply {
                     setReferenceCounted(false)
                 }
             }
@@ -121,6 +155,91 @@ object AndroidPlaybackKeepAlive {
                 wifiLock?.release()
             }
         } catch (_: Exception) {}
+    }
+
+    private fun registerNetworkCallback(context: Context) {
+        if (networkCallback != null) return
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return
+        networkLostSinceAcquire = false
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onLost(network: Network) {
+                networkLostSinceAcquire = true
+            }
+
+            override fun onAvailable(network: Network) {
+                if (!networkLostSinceAcquire) return
+                networkLostSinceAcquire = false
+                mainHandler.post {
+                    try {
+                        methodChannel?.invokeMethod("onNetworkAvailable", null)
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+        try {
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(request, callback)
+            networkCallback = callback
+        } catch (_: Exception) {
+            networkCallback = null
+        }
+    }
+
+    private fun unregisterNetworkCallback(context: Context) {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        networkLostSinceAcquire = false
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {}
+    }
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return true
+        }
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return try {
+            pm.isIgnoringBatteryOptimizations(context.packageName)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    @SuppressLint("BatteryLife")
+    fun requestIgnoreBatteryOptimizations(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return true
+        }
+        if (isIgnoringBatteryOptimizations(context)) {
+            return true
+        }
+        val launcherContext: Context = activityRef?.get() ?: context
+        val intents = listOf(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:${context.packageName}")
+            },
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:${context.packageName}")
+            },
+        )
+        for (intent in intents) {
+            try {
+                if (launcherContext !is Activity) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                launcherContext.startActivity(intent)
+                return true
+            } catch (_: Exception) {
+                // Try next fallback settings intent.
+            }
+        }
+        return false
     }
 
     fun ensureNotificationPermission(context: Context, force: Boolean = false): Boolean {

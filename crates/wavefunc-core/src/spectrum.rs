@@ -28,6 +28,12 @@ use tokio::net::{TcpListener, TcpStream};
 
 pub const SPECTRUM_BANDS: usize = 16;
 const FFT_SIZE: usize = 512;
+/// Maximum silence allowed from an upstream live radio TCP socket before the
+/// proxy closes the connection so the audio player can cleanly auto-reconnect.
+const UPSTREAM_CHUNK_TIMEOUT: Duration = Duration::from_secs(20);
+/// Stop feeding the software FFT decoder when no UI frame has polled
+/// `snapshot()` for this long (e.g. screen off / backgrounded on Android).
+const SPECTRUM_OBSERVER_TTL_MS: u64 = 3_000;
 
 #[derive(Debug, Clone)]
 pub struct AudioSpectrumSnapshot {
@@ -55,6 +61,7 @@ pub struct AudioSpectrumProxy {
     routes: Arc<RwLock<HashMap<u64, String>>>,
     generation: Arc<AtomicU64>,
     spectrum: Arc<RwLock<SharedSpectrum>>,
+    last_observer_ms: Arc<AtomicU64>,
 }
 
 impl AudioSpectrumProxy {
@@ -65,6 +72,7 @@ impl AudioSpectrumProxy {
             routes: Arc::new(RwLock::new(HashMap::new())),
             generation: Arc::new(AtomicU64::new(0)),
             spectrum: Arc::new(RwLock::new(SharedSpectrum::default())),
+            last_observer_ms: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -98,6 +106,9 @@ impl AudioSpectrumProxy {
             spec.updated_at_ms = 0;
             spec.generation = gen;
         }
+        // Mark an observer active briefly during initial stream tune so symphonia
+        // can probe container headers immediately when the user starts playback.
+        self.last_observer_ms.store(now_ms(), Ordering::Relaxed);
 
         format!("http://127.0.0.1:{port}/stream/{gen}")
     }
@@ -114,6 +125,7 @@ impl AudioSpectrumProxy {
     /// Fast, non-blocking read of the current 16-band real FFT magnitudes.
     pub fn snapshot(&self) -> AudioSpectrumSnapshot {
         let now = now_ms();
+        self.last_observer_ms.store(now, Ordering::Relaxed);
         let guard = match self.spectrum.read() {
             Ok(g) => g,
             Err(_) => {
@@ -147,6 +159,7 @@ impl AudioSpectrumProxy {
         let routes = self.routes.clone();
         let generation = self.generation.clone();
         let spectrum = self.spectrum.clone();
+        let last_observer_ms = self.last_observer_ms.clone();
 
         tokio::spawn(async move {
             loop {
@@ -157,13 +170,91 @@ impl AudioSpectrumProxy {
                 let routes = routes.clone();
                 let generation = generation.clone();
                 let spectrum = spectrum.clone();
+                let last_observer_ms = last_observer_ms.clone();
                 tokio::spawn(async move {
-                    let _ = handle_client(socket, http, routes, generation, spectrum).await;
+                    let _ = handle_client(
+                        socket,
+                        http,
+                        routes,
+                        generation,
+                        spectrum,
+                        last_observer_ms,
+                    )
+                    .await;
                 });
             }
         });
 
         Ok(local_port)
+    }
+}
+
+/// Tracks Shoutcast/Icecast inline `icy-metaint` framing with zero allocations
+/// when the UI visualizer is idle (screen off), while emitting clean audio-only
+/// bytes whenever an active UI observer resumes polling `snapshot()`.
+struct IcyStripper {
+    metaint: usize,
+    audio_until_meta: usize,
+    meta_bytes_remaining: usize,
+    expect_meta_len: bool,
+}
+
+impl IcyStripper {
+    fn new(metaint: usize) -> Self {
+        Self {
+            metaint,
+            audio_until_meta: metaint,
+            meta_bytes_remaining: 0,
+            expect_meta_len: false,
+        }
+    }
+
+    fn process(&mut self, input: &[u8], emit: bool) -> Option<Vec<u8>> {
+        if self.metaint == 0 {
+            return if emit { Some(input.to_vec()) } else { None };
+        }
+        let mut out = if emit {
+            Vec::with_capacity(input.len())
+        } else {
+            Vec::new()
+        };
+        let mut idx = 0;
+        while idx < input.len() {
+            if self.expect_meta_len {
+                let len_byte = input[idx] as usize;
+                idx += 1;
+                self.expect_meta_len = false;
+                self.meta_bytes_remaining = len_byte * 16;
+                if self.meta_bytes_remaining == 0 {
+                    self.audio_until_meta = self.metaint;
+                }
+                continue;
+            }
+            if self.meta_bytes_remaining > 0 {
+                let skip = self.meta_bytes_remaining.min(input.len() - idx);
+                idx += skip;
+                self.meta_bytes_remaining -= skip;
+                if self.meta_bytes_remaining == 0 {
+                    self.audio_until_meta = self.metaint;
+                }
+                continue;
+            }
+            if self.audio_until_meta == 0 {
+                self.expect_meta_len = true;
+                continue;
+            }
+            let take = self.audio_until_meta.min(input.len() - idx);
+            if emit {
+                out.extend_from_slice(&input[idx..idx + take]);
+            }
+            idx += take;
+            self.audio_until_meta -= take;
+        }
+        if emit && !out.is_empty() {
+            Some(out)
+        } else {
+            None
+        }
     }
 }
 
@@ -173,6 +264,7 @@ async fn handle_client(
     routes: Arc<RwLock<HashMap<u64, String>>>,
     generation: Arc<AtomicU64>,
     spectrum: Arc<RwLock<SharedSpectrum>>,
+    last_observer_ms: Arc<AtomicU64>,
 ) -> io::Result<()> {
     let mut header_buf = vec![0u8; 4096];
     let n = socket.read(&mut header_buf).await?;
@@ -290,6 +382,8 @@ async fn handle_client(
     }
 
     // Spawn passive FFT decoder thread fed by a bounded non-blocking channel.
+    // Inline ICY metadata is stripped in `IcyStripper` below so skipping chunks
+    // while the screen is off never breaks `icy-metaint` framing alignment.
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(48);
     let hint_ct = content_type.clone();
     let hint_url = upstream_url.clone();
@@ -298,23 +392,38 @@ async fn handle_client(
     std::thread::Builder::new()
         .name(format!("wf-fft-{req_gen}"))
         .spawn(move || {
-            run_decoder_thread(rx, icy_metaint, &hint_ct, &hint_url, req_gen, gen_arc, spec_arc);
+            run_decoder_thread(rx, 0, &hint_ct, &hint_url, req_gen, gen_arc, spec_arc);
         })
         .ok();
 
+    let mut stripper = IcyStripper::new(icy_metaint);
     let mut byte_stream = resp.bytes_stream();
-    while let Some(chunk_res) = byte_stream.next().await {
-        let Ok(chunk) = chunk_res else {
+    loop {
+        let next_chunk = match tokio::time::timeout(UPSTREAM_CHUNK_TIMEOUT, byte_stream.next()).await {
+            Ok(Some(chunk_res)) => chunk_res,
+            // Upstream closed cleanly or stalled past timeout: close the local
+            // socket so ExoPlayer/AVPlayer immediately triggers auto-reconnect.
+            Ok(None) | Err(_) => break,
+        };
+        let Ok(chunk) = next_chunk else {
             break;
         };
         if chunk.is_empty() {
             continue;
         }
-        // Forward to player first; never block playback on FFT channel.
+        // Forward raw bytes (including ICY metadata) to the player first.
         if socket.write_all(&chunk).await.is_err() {
             break;
         }
-        let _ = tx.try_send(chunk.to_vec());
+        // Only run software FFT decoding while the UI visualizer is actively
+        // visible — drops background/screen-off FFT CPU usage to zero so OEM
+        // battery watchdogs (e.g. Lenovo tablets) don't kill playback.
+        let last_seen = last_observer_ms.load(Ordering::Relaxed);
+        let observer_active =
+            last_seen > 0 && now_ms().saturating_sub(last_seen) <= SPECTRUM_OBSERVER_TTL_MS;
+        if let Some(audio_only) = stripper.process(&chunk, observer_active) {
+            let _ = tx.try_send(audio_only);
+        }
     }
     drop(tx);
     Ok(())
@@ -674,5 +783,27 @@ mod tests {
         let treble_low_leak = treble_bands[0..5].iter().copied().fold(0.0f32, f32::max);
         assert!(high_peak > 0.65, "expected strong treble peak, got {high_peak}");
         assert!(treble_low_leak < 0.15, "unexpected bass leak: {treble_low_leak}");
+    }
+
+    #[test]
+    fn icy_stripper_preserves_alignment_across_screen_off_idle_windows() {
+        // metaint = 4: [A0..A3][len=1][16 bytes meta][B0..B3][len=0][C0..C3]
+        let mut frame = Vec::new();
+        frame.extend_from_slice(b"AAAA");
+        frame.push(1);
+        frame.extend_from_slice(&[b'M'; 16]);
+        frame.extend_from_slice(b"BBBB");
+        frame.push(0);
+        frame.extend_from_slice(b"CCCC");
+
+        let mut stripper = IcyStripper::new(4);
+        // Active during first chunk ("AAAA" + len + first 6 bytes of meta)
+        let part1 = stripper.process(&frame[..11], true).unwrap();
+        assert_eq!(part1, b"AAAA");
+        // Screen off during middle chunk (remaining 10 meta bytes + "BBBB" + len=0)
+        assert!(stripper.process(&frame[11..26], false).is_none());
+        // Screen turns back on for "CCCC" — alignment is completely intact!
+        let part3 = stripper.process(&frame[26..], true).unwrap();
+        assert_eq!(part3, b"CCCC");
     }
 }

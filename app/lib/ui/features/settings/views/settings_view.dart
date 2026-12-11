@@ -1,6 +1,11 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../data/services/radio_audio_handler.dart';
 import '../../../../data/services/wavefunc_backend.dart';
 import '../../../core/theme/sonic_machine_theme.dart';
 import '../../../core/widgets/qr_scanner_sheet.dart';
@@ -29,20 +34,43 @@ class SettingsView extends StatefulWidget {
   State<SettingsView> createState() => _SettingsViewState();
 }
 
-class _SettingsViewState extends State<SettingsView> {
+class _SettingsViewState extends State<SettingsView>
+    with WidgetsBindingObserver {
   late final TextEditingController _relayController;
   final TextEditingController _nwcController = TextEditingController();
+  final PlaybackKeepAliveBridge _keepAlive = const PlaybackKeepAliveBridge();
+  bool? _ignoringBatteryOptimizations;
+
+  bool get _isAndroid => !kIsWeb && Platform.isAndroid;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _relayController = TextEditingController(
       text: widget.discoverViewModel.currentRelayUrl,
     );
+    if (_isAndroid) {
+      unawaited(_refreshBatteryStatus());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _isAndroid) {
+      unawaited(_refreshBatteryStatus());
+    }
+  }
+
+  Future<void> _refreshBatteryStatus() async {
+    final unrestricted = await _keepAlive.isIgnoringBatteryOptimizations();
+    if (!mounted) return;
+    setState(() => _ignoringBatteryOptimizations = unrestricted);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _relayController.dispose();
     _nwcController.dispose();
     super.dispose();
@@ -455,6 +483,62 @@ class _SettingsViewState extends State<SettingsView> {
                         }
                       },
                     ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+            ],
+
+            // ── Android background playback / battery exemption plate ──
+            if (_isAndroid) ...[
+              SonicPlate(
+                backgroundColor: SonicColors.surfacePlate,
+                shadowColor: _ignoringBatteryOptimizations == true
+                    ? SonicColors.voltageCyan
+                    : SonicColors.signalRed,
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'BACKGROUND_PLAYBACK // BATTERY',
+                          style: SonicMachineTheme.labelTech(
+                            fontSize: 10,
+                            color: _ignoringBatteryOptimizations == true
+                                ? SonicColors.ink
+                                : SonicColors.signalRed,
+                          ),
+                        ),
+                        SonicTag(
+                          label: _ignoringBatteryOptimizations == true
+                              ? 'UNRESTRICTED'
+                              : 'OPTIMIZED',
+                          highlighted: _ignoringBatteryOptimizations == true,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _ignoringBatteryOptimizations == true
+                          ? 'Android battery optimization is disabled for WaveFunc so live radio keeps streaming with the screen off.'
+                          : 'Android and tablet power managers (such as Lenovo or Samsung) can stop background audio after a few minutes with the screen off. Allow unrestricted battery usage to keep radio playing.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    if (_ignoringBatteryOptimizations != true) ...[
+                      const SizedBox(height: 10),
+                      SonicPowerButton(
+                        label: 'Allow Unrestricted',
+                        icon: Icons.battery_saver,
+                        compact: true,
+                        onPressed: () async {
+                          await _keepAlive.requestIgnoreBatteryOptimizations();
+                          await _refreshBatteryStatus();
+                        },
+                      ),
+                    ],
                   ],
                 ),
               ),
