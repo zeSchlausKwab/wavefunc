@@ -386,18 +386,26 @@ class RelayWebSocketBackend implements WavefuncBackend {
   Future<GeneratedAccount> generateAccount() async => _signingUnsupported();
 
   @override
-  Future<AccountSession> loginWithNsec(String secret) async =>
+  Future<AccountSession> loginWithNsec(
+    String secret, {
+    bool fetchProfile = true,
+  }) async =>
       _signingUnsupported();
 
   @override
   Future<BunkerLoginResult> loginWithBunker(
     String bunkerUri, {
     String? appNsec,
+    String? knownPubkey,
+    bool fetchProfile = true,
   }) async =>
       _signingUnsupported();
 
   @override
-  Future<AccountSession> loginWithAmber(String pubkeyOrNpub) async =>
+  Future<AccountSession> loginWithAmber(
+    String pubkeyOrNpub, {
+    bool fetchProfile = true,
+  }) async =>
       _signingUnsupported();
 
   @override

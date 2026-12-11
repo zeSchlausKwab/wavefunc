@@ -142,7 +142,9 @@ class StudioPlayerDeck extends StatelessWidget {
                                       const SizedBox(width: 6),
                                       Expanded(
                                         child: Text(
-                                          station.name.toUpperCase(),
+                                          snapshot.hasQueue
+                                              ? '${snapshot.queuePositionLabel} • ${station.name.toUpperCase()}'
+                                              : station.name.toUpperCase(),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: SonicMachineTheme.labelTech(
@@ -207,6 +209,14 @@ class StudioPlayerDeck extends StatelessWidget {
                       tooltip: 'Stop',
                       onTap: station == null ? null : playerViewModel.stop,
                     ),
+                    if (snapshot.hasQueue) ...[
+                      const SizedBox(width: 6),
+                      _DeckSquareButton(
+                        icon: Icons.skip_previous,
+                        tooltip: 'Previous station',
+                        onTap: playerViewModel.skipToPrevious,
+                      ),
+                    ],
                     const SizedBox(width: 8),
                     GestureDetector(
                       onTap: station == null
@@ -255,6 +265,14 @@ class StudioPlayerDeck extends StatelessWidget {
                               ),
                       ),
                     ),
+                    if (snapshot.hasQueue) ...[
+                      const SizedBox(width: 8),
+                      _DeckSquareButton(
+                        icon: Icons.skip_next,
+                        tooltip: 'Next station',
+                        onTap: playerViewModel.skipToNext,
+                      ),
+                    ],
                     const SizedBox(width: 14),
                     SizedBox(
                       width: 108,

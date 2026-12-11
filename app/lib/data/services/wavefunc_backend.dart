@@ -47,14 +47,22 @@ abstract class WavefuncBackend {
 
   Future<GeneratedAccount> generateAccount();
 
-  Future<AccountSession> loginWithNsec(String secret);
+  Future<AccountSession> loginWithNsec(
+    String secret, {
+    bool fetchProfile = true,
+  });
 
   Future<BunkerLoginResult> loginWithBunker(
     String bunkerUri, {
     String? appNsec,
+    String? knownPubkey,
+    bool fetchProfile = true,
   });
 
-  Future<AccountSession> loginWithAmber(String pubkeyOrNpub);
+  Future<AccountSession> loginWithAmber(
+    String pubkeyOrNpub, {
+    bool fetchProfile = true,
+  });
 
   Future<NostrConnectChallenge> startNostrConnectSession({
     String? relayUrl,

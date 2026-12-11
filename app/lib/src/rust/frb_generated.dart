@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1288657341;
+  int get rustContentHash => -1344919208;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -360,6 +360,20 @@ abstract class RustLibApi extends BaseApi {
   });
 
   void crateApiWavefuncResetAudioSpectrum();
+
+  Future<FrbAccountSessionInfo> crateApiWavefuncRestoreAmberSession({
+    required String pubkeyOrNpub,
+  });
+
+  Future<FrbBunkerLoginResult> crateApiWavefuncRestoreBunkerSession({
+    required String bunkerUri,
+    required String appNsec,
+    required String pubkeyOrNpub,
+  });
+
+  Future<FrbAccountSessionInfo> crateApiWavefuncRestoreNsecSession({
+    required String secret,
+  });
 
   Future<List<FrbMusicBrainzRecording>> crateApiWavefuncSearchRecordings({
     required String query,
@@ -2607,6 +2621,109 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "reset_audio_spectrum", argNames: []);
 
   @override
+  Future<FrbAccountSessionInfo> crateApiWavefuncRestoreAmberSession({
+    required String pubkeyOrNpub,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(pubkeyOrNpub, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 63,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_frb_account_session_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiWavefuncRestoreAmberSessionConstMeta,
+        argValues: [pubkeyOrNpub],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiWavefuncRestoreAmberSessionConstMeta =>
+      const TaskConstMeta(
+        debugName: "restore_amber_session",
+        argNames: ["pubkeyOrNpub"],
+      );
+
+  @override
+  Future<FrbBunkerLoginResult> crateApiWavefuncRestoreBunkerSession({
+    required String bunkerUri,
+    required String appNsec,
+    required String pubkeyOrNpub,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(bunkerUri, serializer);
+          sse_encode_String(appNsec, serializer);
+          sse_encode_String(pubkeyOrNpub, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 64,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_frb_bunker_login_result,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiWavefuncRestoreBunkerSessionConstMeta,
+        argValues: [bunkerUri, appNsec, pubkeyOrNpub],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiWavefuncRestoreBunkerSessionConstMeta =>
+      const TaskConstMeta(
+        debugName: "restore_bunker_session",
+        argNames: ["bunkerUri", "appNsec", "pubkeyOrNpub"],
+      );
+
+  @override
+  Future<FrbAccountSessionInfo> crateApiWavefuncRestoreNsecSession({
+    required String secret,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(secret, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 65,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_frb_account_session_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiWavefuncRestoreNsecSessionConstMeta,
+        argValues: [secret],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiWavefuncRestoreNsecSessionConstMeta =>
+      const TaskConstMeta(
+        debugName: "restore_nsec_session",
+        argNames: ["secret"],
+      );
+
+  @override
   Future<List<FrbMusicBrainzRecording>> crateApiWavefuncSearchRecordings({
     required String query,
     String? artist,
@@ -2622,7 +2739,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 63,
+            funcId: 66,
             port: port_,
           );
         },
@@ -2663,7 +2780,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 64,
+            funcId: 67,
             port: port_,
           );
         },
@@ -2698,7 +2815,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 65,
+            funcId: 68,
             port: port_,
           );
         },
@@ -2735,7 +2852,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 66,
+            funcId: 69,
             port: port_,
           );
         },
@@ -2778,7 +2895,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 67,
+            funcId: 70,
             port: port_,
           );
         },
@@ -2829,7 +2946,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 68,
+            funcId: 71,
             port: port_,
           );
         },
@@ -2864,7 +2981,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 69,
+            funcId: 72,
             port: port_,
           );
         },
@@ -2894,7 +3011,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 70,
+            funcId: 73,
             port: port_,
           );
         },
@@ -2926,7 +3043,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 71,
+            funcId: 74,
             port: port_,
           );
         },
@@ -2963,7 +3080,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 72,
+            funcId: 75,
             port: port_,
           );
         },
@@ -3000,7 +3117,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 73,
+            funcId: 76,
             port: port_,
           );
         },
@@ -3035,7 +3152,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 74,
+            funcId: 77,
             port: port_,
           );
         },
@@ -3072,7 +3189,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 75,
+            funcId: 78,
             port: port_,
           );
         },

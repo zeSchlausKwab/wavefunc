@@ -107,6 +107,9 @@ class PlayerSnapshot {
     this.isMuted = false,
     this.errorMessage,
     this.sleepTimerEndsAt,
+    this.queueStations = const [],
+    this.queueIndex = -1,
+    this.queueName,
   });
 
   final PlayerPhase phase;
@@ -118,6 +121,9 @@ class PlayerSnapshot {
   final bool isMuted;
   final String? errorMessage;
   final DateTime? sleepTimerEndsAt;
+  final List<Station> queueStations;
+  final int queueIndex;
+  final String? queueName;
 
   bool get isPlaying => phase == PlayerPhase.playing;
   bool get isBusy =>
@@ -125,6 +131,12 @@ class PlayerSnapshot {
       phase == PlayerPhase.buffering ||
       phase == PlayerPhase.reconnecting;
   bool get hasStation => station != null;
+  bool get hasQueue =>
+      queueStations.length > 1 &&
+      queueIndex >= 0 &&
+      queueIndex < queueStations.length;
+  String? get queuePositionLabel =>
+      hasQueue ? '${queueIndex + 1}/${queueStations.length}' : null;
 
   Duration? get sleepTimerRemaining {
     final endsAt = sleepTimerEndsAt;
@@ -148,6 +160,10 @@ class PlayerSnapshot {
     bool clearError = false,
     DateTime? sleepTimerEndsAt,
     bool clearSleepTimer = false,
+    List<Station>? queueStations,
+    int? queueIndex,
+    String? queueName,
+    bool clearQueue = false,
   }) {
     return PlayerSnapshot(
       phase: phase ?? this.phase,
@@ -161,6 +177,11 @@ class PlayerSnapshot {
       sleepTimerEndsAt: clearSleepTimer
           ? null
           : (sleepTimerEndsAt ?? this.sleepTimerEndsAt),
+      queueStations: clearQueue
+          ? const []
+          : (queueStations ?? this.queueStations),
+      queueIndex: clearQueue ? -1 : (queueIndex ?? this.queueIndex),
+      queueName: clearQueue ? null : (queueName ?? this.queueName),
     );
   }
 }

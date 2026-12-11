@@ -441,4 +441,149 @@ void main() {
       await handler.disposeEngine();
     },
   );
+
+  test(
+    'list queue advertises Bluetooth AVRCP prev/next bindings, wraps circularly, and survives pause/resume',
+    () async {
+      const station2 = Station(
+        id: 'st-2',
+        pubkey: 'pk-2',
+        stationId: 'nts-1',
+        address: '31237:pk-2:nts-1',
+        naddr: 'naddr1test2',
+        createdAt: 1760000001,
+        name: 'NTS Radio 1',
+        description: 'Live from London',
+        genres: ['electronic'],
+        streams: [
+          StationStream(
+            url: 'https://ice.example/nts1.mp3',
+            format: 'audio/mpeg',
+            quality: StreamQuality(
+              bitrate: 128000,
+              codec: 'mp3',
+              sampleRate: 44100,
+            ),
+            primary: true,
+          ),
+        ],
+      );
+      const station3 = Station(
+        id: 'st-3',
+        pubkey: 'pk-3',
+        stationId: 'dublab',
+        address: '31237:pk-3:dublab',
+        naddr: 'naddr1test3',
+        createdAt: 1760000002,
+        name: 'dublab',
+        description: 'Future roots radio',
+        genres: ['ambient'],
+        streams: [
+          StationStream(
+            url: 'https://ice.example/dublab.mp3',
+            format: 'audio/mpeg',
+            quality: StreamQuality(
+              bitrate: 128000,
+              codec: 'mp3',
+              sampleRate: 44100,
+            ),
+            primary: true,
+          ),
+        ],
+      );
+      final list = [_testStation, station2, station3];
+
+      final player = _FakeJustAudioPlayer();
+      final keepAlive = _RecordingKeepAlive();
+      final handler = RadioAudioHandler(
+        player: player,
+        keepAlive: keepAlive,
+        bindAudioSession: false,
+      );
+
+      // Start playback from a list context
+      await handler.playStation(
+        _testStation,
+        queue: list,
+        queueName: 'Car Favorites',
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(handler.currentSnapshot.hasQueue, isTrue);
+      expect(handler.currentSnapshot.queueIndex, 0);
+      expect(handler.currentSnapshot.queueName, 'Car Favorites');
+      expect(handler.currentSnapshot.queuePositionLabel, '1/3');
+      expect(handler.queue.value, hasLength(3));
+      expect(handler.playbackState.value.queueIndex, 0);
+      expect(
+        handler.playbackState.value.controls,
+        containsAll([MediaControl.skipToPrevious, MediaControl.skipToNext]),
+      );
+      expect(
+        handler.playbackState.value.systemActions,
+        containsAll([
+          MediaAction.skipToPrevious,
+          MediaAction.skipToNext,
+          MediaAction.skipToQueueItem,
+        ]),
+      );
+      expect(
+        handler.playbackState.value.androidCompactActionIndices,
+        equals(const [0, 1, 2]),
+      );
+
+      final firstMediaId = handler.mediaItem.value!.id;
+
+      // Car steering-wheel Next button -> station 2
+      await handler.skipToNext();
+      await Future<void>.delayed(Duration.zero);
+      expect(handler.currentSnapshot.station?.address, station2.address);
+      expect(handler.currentSnapshot.queueIndex, 1);
+      expect(handler.playbackState.value.queueIndex, 1);
+      expect(handler.mediaItem.value?.title, 'NTS Radio 1');
+      expect(handler.mediaItem.value?.id, isNot(equals(firstMediaId)));
+
+      // Pause & resume MUST preserve the list queue
+      await handler.pause();
+      await handler.resume();
+      await Future<void>.delayed(Duration.zero);
+      expect(handler.currentSnapshot.hasQueue, isTrue);
+      expect(handler.currentSnapshot.queueIndex, 1);
+      expect(handler.currentSnapshot.station?.address, station2.address);
+
+      // Next -> station 3, Next again -> wraps around to station 1
+      await handler.skipToNext();
+      expect(handler.currentSnapshot.station?.address, station3.address);
+      expect(handler.currentSnapshot.queueIndex, 2);
+      await handler.skipToNext();
+      expect(handler.currentSnapshot.station?.address, _testStation.address);
+      expect(handler.currentSnapshot.queueIndex, 0);
+
+      // Previous from index 0 -> wraps around to station 3
+      await handler.skipToPrevious();
+      expect(handler.currentSnapshot.station?.address, station3.address);
+      expect(handler.currentSnapshot.queueIndex, 2);
+
+      // AVRCP jump to queue index 1
+      await handler.skipToQueueItem(1);
+      expect(handler.currentSnapshot.station?.address, station2.address);
+      expect(handler.currentSnapshot.queueIndex, 1);
+
+      // Playing a standalone station clears queue and removes AVRCP skip actions
+      await handler.playStation(_testStation);
+      await Future<void>.delayed(Duration.zero);
+      expect(handler.currentSnapshot.hasQueue, isFalse);
+      expect(handler.queue.value, hasLength(1));
+      expect(
+        handler.playbackState.value.systemActions,
+        isNot(contains(MediaAction.skipToNext)),
+      );
+      expect(
+        handler.playbackState.value.controls,
+        isNot(contains(MediaControl.skipToNext)),
+      );
+
+      await handler.disposeEngine();
+    },
+  );
 }

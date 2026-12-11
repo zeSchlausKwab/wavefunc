@@ -226,17 +226,27 @@ class _FakeBackend implements WavefuncBackend {
         nsec: 'nsec1testsecret1234567890',
       );
 
+  bool lastFetchProfile = true;
+  String? lastKnownBunkerPubkey;
+  int bunkerLoginCalls = 0;
+
   @override
-  Future<AccountSession> loginWithNsec(String secret) async {
-    _session = const AccountSession(
+  Future<AccountSession> loginWithNsec(
+    String secret, {
+    bool fetchProfile = true,
+  }) async {
+    lastFetchProfile = fetchProfile;
+    _session = AccountSession(
       pubkey: 'deadbeef',
       npub: 'npub1testaccount1234567890',
       signerKind: SignerKind.localKey,
-      profile: NostrProfile(
-        pubkey: 'deadbeef',
-        npub: 'npub1testaccount1234567890',
-        name: 'RadioOperator',
-      ),
+      profile: fetchProfile
+          ? const NostrProfile(
+              pubkey: 'deadbeef',
+              npub: 'npub1testaccount1234567890',
+              name: 'RadioOperator',
+            )
+          : null,
     );
     return _session!;
   }
@@ -245,8 +255,25 @@ class _FakeBackend implements WavefuncBackend {
   Future<BunkerLoginResult> loginWithBunker(
     String bunkerUri, {
     String? appNsec,
+    String? knownPubkey,
+    bool fetchProfile = true,
   }) async {
-    final s = await loginWithNsec('bunker');
+    bunkerLoginCalls++;
+    lastFetchProfile = fetchProfile;
+    lastKnownBunkerPubkey = knownPubkey;
+    final s = AccountSession(
+      pubkey: knownPubkey ?? 'deadbeef',
+      npub: 'npub1testaccount1234567890',
+      signerKind: SignerKind.bunker,
+      profile: fetchProfile
+          ? const NostrProfile(
+              pubkey: 'deadbeef',
+              npub: 'npub1testaccount1234567890',
+              name: 'RadioOperator',
+            )
+          : null,
+    );
+    _session = s;
     return BunkerLoginResult(
       session: s,
       bunkerUri: bunkerUri,
@@ -255,8 +282,25 @@ class _FakeBackend implements WavefuncBackend {
   }
 
   @override
-  Future<AccountSession> loginWithAmber(String pubkeyOrNpub) async =>
-      loginWithNsec('amber');
+  Future<AccountSession> loginWithAmber(
+    String pubkeyOrNpub, {
+    bool fetchProfile = true,
+  }) async {
+    lastFetchProfile = fetchProfile;
+    _session = AccountSession(
+      pubkey: pubkeyOrNpub,
+      npub: 'npub1testaccount1234567890',
+      signerKind: SignerKind.amber,
+      profile: fetchProfile
+          ? NostrProfile(
+              pubkey: pubkeyOrNpub,
+              npub: 'npub1testaccount1234567890',
+              name: 'AmberOperator',
+            )
+          : null,
+    );
+    return _session!;
+  }
 
   @override
   Future<NostrConnectChallenge> startNostrConnectSession({
@@ -944,15 +988,50 @@ class _FakeAudioEngine implements RadioPlaybackEngine {
   }
 
   @override
-  Future<void> playStation(Station station, {int streamIndex = 0}) async {
+  Future<void> playStation(
+    Station station, {
+    int streamIndex = 0,
+    List<Station>? queue,
+    String? queueName,
+    bool preserveQueue = false,
+  }) async {
+    final nextQueue = queue != null && queue.isNotEmpty
+        ? queue
+        : (preserveQueue ? _snapshot.queueStations : const <Station>[]);
+    final nextIndex = nextQueue.isEmpty
+        ? -1
+        : nextQueue.indexWhere((s) => s.address == station.address);
+    final nextQueueName = queue != null && queue.isNotEmpty
+        ? queueName
+        : (preserveQueue ? _snapshot.queueName : null);
+
     _emit(
       _snapshot.copyWith(
         station: station,
         activeStream: station.streams[streamIndex],
         streamIndex: streamIndex,
         phase: PlayerPhase.playing,
+        queueStations: nextQueue,
+        queueIndex: nextIndex,
+        queueName: nextQueueName,
+        clearQueue: nextQueue.isEmpty,
       ),
     );
+  }
+
+  @override
+  Future<void> skipToNextStation() async {
+    if (!_snapshot.hasQueue) return;
+    final nextIdx = (_snapshot.queueIndex + 1) % _snapshot.queueStations.length;
+    await playStation(_snapshot.queueStations[nextIdx], preserveQueue: true);
+  }
+
+  @override
+  Future<void> skipToPreviousStation() async {
+    if (!_snapshot.hasQueue) return;
+    final prevIdx = (_snapshot.queueIndex - 1 + _snapshot.queueStations.length) %
+        _snapshot.queueStations.length;
+    await playStation(_snapshot.queueStations[prevIdx], preserveQueue: true);
   }
 
   @override
@@ -975,6 +1054,7 @@ class _FakeAudioEngine implements RadioPlaybackEngine {
         phase: PlayerPhase.idle,
         clearStation: true,
         clearStream: true,
+        clearQueue: true,
       ),
     );
   }
@@ -2411,4 +2491,183 @@ void main() {
     crateVm.dispose();
     authVm.dispose();
   });
+
+  testWidgets(
+    'favorites list opens inline with FloatingPlayerBar, bottom nav, and prev/next controls',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({'wavefunc_onboarding_done_v1': true});
+      final prefs = await SharedPreferences.getInstance();
+      final prefService = PreferencesService(prefs);
+      final backend = _FakeBackend(testStations);
+      final authRepo = AuthRepository(
+        backend: backend,
+        storage: _InMemoryAuthStorage(),
+        amber: AmberSignerService(),
+        preferences: prefService,
+      );
+      final authVm = AuthViewModel(authRepository: authRepo);
+      final stationRepo = StationRepository(
+        backend: backend,
+        preferences: prefService,
+      );
+      final discoverVm = DiscoverViewModel(
+        repository: stationRepo,
+        authViewModel: authVm,
+      );
+      final audioEngine = _FakeAudioEngine();
+      final playerVm = PlayerViewModel(
+        engine: audioEngine,
+        repository: stationRepo,
+        authViewModel: authVm,
+      );
+      final communityVm = CommunityViewModel(
+        backend: backend,
+        authViewModel: authVm,
+      );
+      final crateVm = CrateViewModel(
+        backend: backend,
+        authViewModel: authVm,
+      );
+
+      await discoverVm.initialize();
+      await authVm.loginWithNsec('nsec1test');
+      await discoverVm.createFavoritesList(
+        name: 'Road Trip',
+        stationAddresses: [testStations[0].address, testStations[1].address],
+      );
+
+      await tester.pumpWidget(
+        WavefuncApp(
+          discoverViewModel: discoverVm,
+          playerViewModel: playerVm,
+          authViewModel: authVm,
+          communityViewModel: communityVm,
+          crateViewModel: crateVm,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open LIBRARY tab and tap the Road Trip favorites list
+      await tester.tap(find.text('LIBRARY'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Road Trip'));
+      await tester.pumpAndSettle();
+
+      // Inline detail view is visible AND bottom navigation bar stays visible
+      expect(find.text('LISTS'), findsOneWidget);
+      expect(find.text('LIVE'), findsOneWidget);
+      expect(find.text('LIBRARY'), findsOneWidget);
+      expect(find.text('PLAY LIST'), findsOneWidget);
+
+      // Start playing from the list -> FloatingPlayerBar appears with prev/next buttons
+      await tester.tap(find.text('PLAY LIST'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(playerVm.currentStation?.address, testStations[0].address);
+      expect(playerVm.snapshot.hasQueue, isTrue);
+      expect(find.byTooltip('Previous station'), findsOneWidget);
+      expect(find.byTooltip('Next station'), findsOneWidget);
+      // Bottom nav AND inline list view remain visible alongside the floating player bar
+      expect(find.text('LIVE'), findsOneWidget);
+      expect(find.text('Road Trip'), findsOneWidget);
+
+      // Tap Next station -> tunes station 2; tap Previous station -> back to station 1
+      await tester.tap(find.byTooltip('Next station'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(playerVm.currentStation?.address, testStations[1].address);
+
+      await tester.tap(find.byTooltip('Previous station'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(playerVm.currentStation?.address, testStations[0].address);
+
+      await playerVm.stop();
+      await audioEngine.disposeEngine();
+      playerVm.dispose();
+      discoverVm.dispose();
+      communityVm.dispose();
+      crateVm.dispose();
+      authVm.dispose();
+    },
+  );
+
+  test(
+    'persisted NIP-46 bunker and Amber sessions auto-restore offline across app restarts',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final prefService = PreferencesService(prefs);
+      final vaultStorage = _InMemoryAuthStorage();
+      final backend1 = _FakeBackend(testStations);
+
+      // 1. Pair with Bunker in session 1
+      final repo1 = AuthRepository(
+        backend: backend1,
+        storage: vaultStorage,
+        amber: AmberSignerService(),
+        preferences: prefService,
+      );
+      final auth1 = AuthViewModel(authRepository: repo1);
+      final loggedIn = await auth1.loginWithBunker(
+        'bunker://signerpub?relay=wss://relay.primal.net',
+      );
+      expect(loggedIn, isTrue);
+      expect(auth1.hasCompletedOnboarding, isTrue);
+      auth1.dispose();
+
+      // 2. Simulate full app restart (brand new AuthRepository + AuthViewModel)
+      final backend2 = _FakeBackend(testStations);
+      final repo2 = AuthRepository(
+        backend: backend2,
+        storage: vaultStorage,
+        amber: AmberSignerService(),
+        preferences: prefService,
+      );
+      final auth2 = AuthViewModel(authRepository: repo2);
+      await auth2.restorePersistedSession();
+
+      expect(auth2.isLoggedIn, isTrue);
+      expect(auth2.session?.pubkey, 'deadbeef');
+      expect(auth2.session?.signerKind, SignerKind.bunker);
+      // Cached profile label restored immediately before any network fetch
+      expect(auth2.session?.displayName, 'RadioOperator');
+      // Used fast offline restore with knownPubkey instead of blocking RPC
+      expect(backend2.lastKnownBunkerPubkey, 'deadbeef');
+      expect(backend2.lastFetchProfile, isFalse);
+      auth2.dispose();
+
+      // 3. Simulate Amber fallback restore even if encrypted storage returns empty
+      await prefService.setAmberFallbackSession({
+        'pubkey': 'amberpk123',
+        'npub': 'npub1ambertest',
+        'label': 'AmberUser',
+        'amberPackage': 'com.greenart7c3.nostrsigner',
+      });
+      final emptyKeystore = _InMemoryAuthStorage();
+      final backend3 = _FakeBackend(testStations);
+      final repo3 = AuthRepository(
+        backend: backend3,
+        storage: emptyKeystore,
+        amber: AmberSignerService(),
+        preferences: prefService,
+      );
+      final auth3 = AuthViewModel(authRepository: repo3);
+      await auth3.restorePersistedSession();
+
+      expect(auth3.isLoggedIn, isTrue);
+      expect(auth3.session?.pubkey, 'amberpk123');
+      expect(auth3.session?.signerKind, SignerKind.amber);
+      expect(auth3.session?.amberPackage, 'com.greenart7c3.nostrsigner');
+      expect(auth3.session?.displayName, 'AmberUser');
+      expect(backend3.lastFetchProfile, isFalse);
+      auth3.dispose();
+    },
+  );
 }

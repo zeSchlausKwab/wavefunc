@@ -238,6 +238,15 @@ impl WavefuncCore {
         self.build_session_info(pubkey, SignerKind::LocalKey).await
     }
 
+    /// Restore a saved local `nsec` session immediately without blocking on
+    /// network profile fetches.
+    pub async fn restore_nsec_session(&self, secret: &str) -> Result<AccountSessionInfo> {
+        let keys = Keys::parse(secret.trim())?;
+        let pubkey = keys.public_key();
+        *self.signer.write().await = Some(ActiveSigner::LocalKey(keys));
+        Ok(self.build_cached_session_info(pubkey, SignerKind::LocalKey).await)
+    }
+
     /// Sign in with a NIP-46 `bunker://...` remote signer URI.
     pub async fn login_with_bunker(
         &self,
@@ -272,11 +281,71 @@ impl WavefuncCore {
         })
     }
 
+    /// Restore a previously paired NIP-46 `bunker://...` remote signer session
+    /// without blocking cold startup on a live `connect`/`get_public_key` RPC.
+    ///
+    /// Uses the saved app keypair and verified user public key so reads
+    /// (favorites, song crate, profile) work immediately even offline or when
+    /// the remote signer is asleep; signing bootstraps lazily on first write.
+    pub async fn restore_bunker_session(
+        &self,
+        bunker_uri: &str,
+        app_nsec: &str,
+        pubkey_or_npub: &str,
+    ) -> Result<BunkerLoginResult> {
+        let parsed = NostrConnectUri::parse(bunker_uri.trim())?;
+        let canonical = match parsed {
+            NostrConnectUri::Bunker {
+                remote_signer_public_key,
+                relays,
+                ..
+            } => NostrConnectUri::Bunker {
+                remote_signer_public_key,
+                relays,
+                secret: None,
+            },
+            _ => {
+                return Err(WavefuncError::InvalidInput(
+                    "Expected a bunker:// URI to restore a remote signer session".to_string(),
+                ));
+            }
+        };
+        let canonical_uri = canonical.to_string();
+        let app_keys = Keys::parse(app_nsec.trim())?;
+        let app_nsec_out = app_keys.secret_key().to_bech32().unwrap();
+        let pubkey = PublicKey::parse(pubkey_or_npub.trim())?;
+
+        let signer = NostrConnect::new(canonical, app_keys, Duration::from_secs(60), None)?;
+        signer
+            .non_secure_set_user_public_key(pubkey)
+            .map_err(|e| WavefuncError::InvalidInput(e.to_string()))?;
+
+        *self.signer.write().await = Some(ActiveSigner::Bunker {
+            signer: Arc::new(signer),
+            pubkey,
+        });
+
+        let session = self.build_cached_session_info(pubkey, SignerKind::Bunker).await;
+        Ok(BunkerLoginResult {
+            session,
+            bunker_uri: canonical_uri,
+            app_nsec: app_nsec_out,
+        })
+    }
+
     /// Sign in using an external Android NIP-55 Amber signer public key (`npub` or hex).
     pub async fn login_with_amber(&self, pubkey_or_npub: &str) -> Result<AccountSessionInfo> {
         let pubkey = PublicKey::parse(pubkey_or_npub.trim())?;
         *self.signer.write().await = Some(ActiveSigner::Amber { pubkey });
         self.build_session_info(pubkey, SignerKind::Amber).await
+    }
+
+    /// Restore a saved NIP-55 Amber session immediately without blocking on
+    /// network profile fetches.
+    pub async fn restore_amber_session(&self, pubkey_or_npub: &str) -> Result<AccountSessionInfo> {
+        let pubkey = PublicKey::parse(pubkey_or_npub.trim())?;
+        *self.signer.write().await = Some(ActiveSigner::Amber { pubkey });
+        Ok(self.build_cached_session_info(pubkey, SignerKind::Amber).await)
     }
 
     /// Start a client-initiated NIP-46 `nostrconnect://` QR pairing session.
@@ -405,6 +474,22 @@ impl WavefuncCore {
             signer_kind: kind,
             profile,
         })
+    }
+
+    async fn build_cached_session_info(
+        &self,
+        pubkey: PublicKey,
+        signer_kind: SignerKind,
+    ) -> AccountSessionInfo {
+        let hex = pubkey.to_hex();
+        let npub = pubkey.to_bech32().unwrap_or_else(|_| hex.clone());
+        let profile = self.profile_cache.read().await.get(&hex).cloned();
+        AccountSessionInfo {
+            pubkey: hex,
+            npub,
+            signer_kind,
+            profile,
+        }
     }
 
     async fn build_session_info(
@@ -4189,5 +4274,57 @@ mod song_write_tests {
             .await
             .unwrap_err();
         assert!(matches!(err, WavefuncError::NotConnected(_)));
+    }
+
+    #[tokio::test]
+    async fn restore_sessions_activate_signer_immediately_offline() {
+        let core = WavefuncCore::new(CoreConfig::default());
+        let user_keys = Keys::generate();
+        let app_keys = Keys::generate();
+        let signer_keys = Keys::generate();
+
+        // 1. Local nsec restore without any relay connection
+        let nsec = user_keys.secret_key().to_bech32().unwrap();
+        let local = core.restore_nsec_session(&nsec).await.unwrap();
+        assert_eq!(local.pubkey, user_keys.public_key().to_hex());
+        assert_eq!(local.signer_kind, SignerKind::LocalKey);
+        assert_eq!(
+            core.current_account().await.unwrap().pubkey,
+            user_keys.public_key().to_hex()
+        );
+
+        // 2. Amber restore without any relay connection
+        let amber = core
+            .restore_amber_session(&user_keys.public_key().to_hex())
+            .await
+            .unwrap();
+        assert_eq!(amber.pubkey, user_keys.public_key().to_hex());
+        assert_eq!(amber.signer_kind, SignerKind::Amber);
+
+        // 3. NIP-46 Bunker restore without contacting remote signer or relay;
+        //    also strips consumed one-time secret from canonical bunker URI.
+        let uri_with_secret = format!(
+            "bunker://{}?relay=wss://relay.example.invalid&secret=onetime123",
+            signer_keys.public_key().to_hex()
+        );
+        let app_nsec = app_keys.secret_key().to_bech32().unwrap();
+        let bunker = core
+            .restore_bunker_session(
+                &uri_with_secret,
+                &app_nsec,
+                &user_keys.public_key().to_hex(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bunker.session.pubkey, user_keys.public_key().to_hex());
+        assert_eq!(bunker.session.signer_kind, SignerKind::Bunker);
+        assert!(!bunker.bunker_uri.contains("secret="));
+        assert!(bunker
+            .bunker_uri
+            .contains(&signer_keys.public_key().to_hex()));
+        assert_eq!(
+            core.current_account().await.unwrap().signer_kind,
+            SignerKind::Bunker
+        );
     }
 }

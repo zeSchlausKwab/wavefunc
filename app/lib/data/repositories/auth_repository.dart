@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import '../../domain/models/social.dart';
 import '../services/amber_signer_service.dart';
 import '../services/preferences_service.dart';
@@ -48,77 +50,245 @@ class AuthRepository {
   Future<bool> isAmberAvailable() => _amber.isAvailable();
 
   /// Restore previously active Nostr session and list of saved accounts.
+  ///
+  /// Activates local nsec, Android Amber, and NIP-46 Bunker sessions locally
+  /// without blocking cold startup on network profile fetches or remote-signer
+  /// RPCs. Profile metadata refreshes asynchronously once relays are online.
   Future<AccountSession?> restoreSession() async {
-    final vault = await _storage.readVault();
+    var vault = await _storage.readVault();
+    var active = vault.activeAccount;
+
+    // Fallback for non-secret Android NIP-55 Amber sessions if Keystore read
+    // transiently returns empty on cold boot.
+    if (active == null && vault.accounts.isEmpty) {
+      final fallback = _readAmberFallbackCredentials();
+      if (fallback != null) {
+        active = fallback;
+        vault = StoredSessionVault(
+          activePubkey: fallback.pubkey,
+          accounts: [fallback],
+        );
+      }
+    }
+
     _savedAccounts = vault.accounts;
     if (!_backend.supportsSigning) return null;
-
-    final active = vault.activeAccount;
     if (active == null) return null;
+
     try {
-      return await _activateCredentials(active);
-    } catch (_) {
+      return await _activateCredentials(active, fastRestore: true);
+    } catch (e) {
+      debugPrint('[WaveFunc] AuthRepository.restoreSession failed: $e');
       return null;
     }
   }
 
-  Future<AccountSession> _activateCredentials(
+  /// Refresh the active account's `kind 0` profile in the background and update
+  /// its cached label/avatar in the persisted vault.
+  Future<AccountSession?> refreshActiveProfile() async {
+    final active = _session;
+    if (active == null || !_backend.supportsSigning) return null;
+    try {
+      final profile = await _backend.fetchUserProfile(active.pubkey);
+      final hasDetails = (profile.name?.trim().isNotEmpty ?? false) ||
+          (profile.displayName?.trim().isNotEmpty ?? false) ||
+          (profile.picture?.trim().isNotEmpty ?? false) ||
+          (profile.about?.trim().isNotEmpty ?? false) ||
+          (profile.nip05?.trim().isNotEmpty ?? false) ||
+          (profile.lud16?.trim().isNotEmpty ?? false);
+      if (!hasDetails) return active;
+
+      final updated = AccountSession(
+        pubkey: active.pubkey,
+        npub: active.npub,
+        signerKind: active.signerKind,
+        profile: profile,
+        amberPackage: active.amberPackage,
+      );
+      if (_session?.pubkey != active.pubkey) return _session;
+      _session = updated;
+
+      try {
+        final vault = await _storage.readVault();
+        final match =
+            vault.accounts.where((a) => a.pubkey == updated.pubkey).firstOrNull;
+        if (match != null) {
+          final updatedCreds = StoredAuthCredentials(
+            pubkey: match.pubkey,
+            npub: match.npub,
+            mode: match.mode,
+            label: updated.displayName,
+            picture: updated.profile?.picture ?? match.picture,
+            nsec: match.nsec,
+            bunkerUri: match.bunkerUri,
+            bunkerAppNsec: match.bunkerAppNsec,
+            amberPackage: match.amberPackage,
+          );
+          final nextVault = await _storage.upsertAndActivate(updatedCreds);
+          _savedAccounts = nextVault.accounts;
+          if (match.mode == StoredAuthMode.amber) {
+            await _saveAmberFallbackCredentials(updatedCreds);
+          }
+        }
+      } catch (e) {
+        debugPrint('[WaveFunc] Could not cache refreshed profile: $e');
+      }
+      return _session;
+    } catch (_) {
+      return active;
+    }
+  }
+
+  StoredAuthCredentials? _readAmberFallbackCredentials() {
+    final raw = _preferences.amberFallbackSession;
+    if (raw == null) return null;
+    final pubkey = raw['pubkey'] as String?;
+    final npub = raw['npub'] as String?;
+    if (pubkey == null || pubkey.isEmpty || npub == null || npub.isEmpty) {
+      return null;
+    }
+    return StoredAuthCredentials(
+      pubkey: pubkey,
+      npub: npub,
+      mode: StoredAuthMode.amber,
+      label: raw['label'] as String?,
+      picture: raw['picture'] as String?,
+      amberPackage: raw['amberPackage'] as String?,
+    );
+  }
+
+  Future<void> _saveAmberFallbackCredentials(
     StoredAuthCredentials creds,
   ) async {
+    await _preferences.setAmberFallbackSession({
+      'pubkey': creds.pubkey,
+      'npub': creds.npub,
+      'label': creds.label,
+      'picture': creds.picture,
+      'amberPackage': creds.amberPackage,
+    });
+  }
+
+  AccountSession _mergeCachedProfile(
+    AccountSession session,
+    StoredAuthCredentials creds,
+  ) {
+    if (session.profile != null) return session;
+    final cachedName = creds.label?.trim();
+    final cachedPicture = creds.picture?.trim();
+    if ((cachedName == null || cachedName.isEmpty) &&
+        (cachedPicture == null || cachedPicture.isEmpty)) {
+      return session;
+    }
+    return AccountSession(
+      pubkey: session.pubkey,
+      npub: session.npub,
+      signerKind: session.signerKind,
+      amberPackage: session.amberPackage,
+      profile: NostrProfile(
+        pubkey: session.pubkey,
+        npub: session.npub,
+        displayName: cachedName,
+        picture: cachedPicture,
+      ),
+    );
+  }
+
+  Future<void> _persistActivatedCredentials(
+    StoredAuthCredentials creds, {
+    required bool fastRestore,
+  }) async {
+    try {
+      final vault = await _storage.upsertAndActivate(creds);
+      _savedAccounts = vault.accounts;
+    } catch (e) {
+      if (!fastRestore) rethrow;
+      debugPrint('[WaveFunc] Vault update skipped during fast restore: $e');
+    }
+    if (creds.mode == StoredAuthMode.amber) {
+      await _saveAmberFallbackCredentials(creds);
+    } else {
+      await _preferences.setAmberFallbackSession(null);
+    }
+  }
+
+  Future<AccountSession> _activateCredentials(
+    StoredAuthCredentials creds, {
+    bool fastRestore = false,
+  }) async {
     switch (creds.mode) {
       case StoredAuthMode.localKey:
-        final session = await _backend.loginWithNsec(creds.nsec!);
-        final vault = await _storage.upsertAndActivate(
+        final base = await _backend.loginWithNsec(
+          creds.nsec!,
+          fetchProfile: !fastRestore,
+        );
+        final session = _mergeCachedProfile(base, creds);
+        await _persistActivatedCredentials(
           StoredAuthCredentials(
             pubkey: session.pubkey,
             npub: session.npub,
             mode: StoredAuthMode.localKey,
             label: session.displayName,
+            picture: session.profile?.picture ?? creds.picture,
             nsec: creds.nsec,
           ),
+          fastRestore: fastRestore,
         );
-        _savedAccounts = vault.accounts;
         _session = session;
         return session;
 
       case StoredAuthMode.bunker:
+        final hasSavedIdentity = !creds.pubkey.startsWith('legacy-') &&
+            creds.bunkerAppNsec != null &&
+            creds.bunkerAppNsec!.trim().isNotEmpty;
         final res = await _backend.loginWithBunker(
           creds.bunkerUri!,
           appNsec: creds.bunkerAppNsec,
+          knownPubkey: hasSavedIdentity ? creds.pubkey : null,
+          fetchProfile: !fastRestore,
         );
-        final vault = await _storage.upsertAndActivate(
+        final session = _mergeCachedProfile(res.session, creds);
+        await _persistActivatedCredentials(
           StoredAuthCredentials(
-            pubkey: res.session.pubkey,
-            npub: res.session.npub,
+            pubkey: session.pubkey,
+            npub: session.npub,
             mode: StoredAuthMode.bunker,
-            label: res.session.displayName,
+            label: session.displayName,
+            picture: session.profile?.picture ?? creds.picture,
             bunkerUri: res.bunkerUri,
             bunkerAppNsec: res.appNsec,
           ),
+          fastRestore: fastRestore,
         );
-        _savedAccounts = vault.accounts;
-        _session = res.session;
-        return res.session;
+        _session = session;
+        return session;
 
       case StoredAuthMode.amber:
-        final base = await _backend.loginWithAmber(creds.pubkey);
-        final session = AccountSession(
-          pubkey: base.pubkey,
-          npub: base.npub,
-          signerKind: base.signerKind,
-          profile: base.profile,
-          amberPackage: creds.amberPackage,
+        final base = await _backend.loginWithAmber(
+          creds.pubkey,
+          fetchProfile: !fastRestore,
         );
-        final vault = await _storage.upsertAndActivate(
+        final session = _mergeCachedProfile(
+          AccountSession(
+            pubkey: base.pubkey,
+            npub: base.npub,
+            signerKind: base.signerKind,
+            profile: base.profile,
+            amberPackage: creds.amberPackage,
+          ),
+          creds,
+        );
+        await _persistActivatedCredentials(
           StoredAuthCredentials(
             pubkey: session.pubkey,
             npub: session.npub,
             mode: StoredAuthMode.amber,
             label: session.displayName,
+            picture: session.profile?.picture ?? creds.picture,
             amberPackage: creds.amberPackage,
           ),
+          fastRestore: fastRestore,
         );
-        _savedAccounts = vault.accounts;
         _session = session;
         return session;
     }
@@ -160,6 +330,7 @@ class AuthRepository {
             npub: match.npub,
             mode: match.mode,
             label: _session!.displayName,
+            picture: _session!.profile?.picture ?? match.picture,
             nsec: match.nsec,
             bunkerUri: match.bunkerUri,
             bunkerAppNsec: match.bunkerAppNsec,
@@ -175,33 +346,31 @@ class AuthRepository {
   Future<AccountSession> loginWithNsec(String secret) async {
     final trimmed = secret.trim();
     final session = await _backend.loginWithNsec(trimmed);
-    final vault = await _storage.upsertAndActivate(
-      StoredAuthCredentials(
-        pubkey: session.pubkey,
-        npub: session.npub,
-        mode: StoredAuthMode.localKey,
-        label: session.displayName,
-        nsec: trimmed,
-      ),
+    final creds = StoredAuthCredentials(
+      pubkey: session.pubkey,
+      npub: session.npub,
+      mode: StoredAuthMode.localKey,
+      label: session.displayName,
+      picture: session.profile?.picture,
+      nsec: trimmed,
     );
-    _savedAccounts = vault.accounts;
+    await _persistActivatedCredentials(creds, fastRestore: false);
     _session = session;
     return session;
   }
 
   Future<AccountSession> loginWithBunker(String bunkerUri) async {
     final res = await _backend.loginWithBunker(bunkerUri.trim());
-    final vault = await _storage.upsertAndActivate(
-      StoredAuthCredentials(
-        pubkey: res.session.pubkey,
-        npub: res.session.npub,
-        mode: StoredAuthMode.bunker,
-        label: res.session.displayName,
-        bunkerUri: res.bunkerUri,
-        bunkerAppNsec: res.appNsec,
-      ),
+    final creds = StoredAuthCredentials(
+      pubkey: res.session.pubkey,
+      npub: res.session.npub,
+      mode: StoredAuthMode.bunker,
+      label: res.session.displayName,
+      picture: res.session.profile?.picture,
+      bunkerUri: res.bunkerUri,
+      bunkerAppNsec: res.appNsec,
     );
-    _savedAccounts = vault.accounts;
+    await _persistActivatedCredentials(creds, fastRestore: false);
     _session = res.session;
     return res.session;
   }
@@ -217,17 +386,16 @@ class AuthRepository {
 
   Future<AccountSession> awaitNostrConnect(String sessionId) async {
     final res = await _backend.awaitNostrConnectSession(sessionId);
-    final vault = await _storage.upsertAndActivate(
-      StoredAuthCredentials(
-        pubkey: res.session.pubkey,
-        npub: res.session.npub,
-        mode: StoredAuthMode.bunker,
-        label: res.session.displayName,
-        bunkerUri: res.bunkerUri,
-        bunkerAppNsec: res.appNsec,
-      ),
+    final creds = StoredAuthCredentials(
+      pubkey: res.session.pubkey,
+      npub: res.session.npub,
+      mode: StoredAuthMode.bunker,
+      label: res.session.displayName,
+      picture: res.session.profile?.picture,
+      bunkerUri: res.bunkerUri,
+      bunkerAppNsec: res.appNsec,
     );
-    _savedAccounts = vault.accounts;
+    await _persistActivatedCredentials(creds, fastRestore: false);
     _session = res.session;
     return res.session;
   }
@@ -245,16 +413,15 @@ class AuthRepository {
       profile: base.profile,
       amberPackage: amberKey.signerPackage,
     );
-    final vault = await _storage.upsertAndActivate(
-      StoredAuthCredentials(
-        pubkey: session.pubkey,
-        npub: session.npub,
-        mode: StoredAuthMode.amber,
-        label: session.displayName,
-        amberPackage: amberKey.signerPackage,
-      ),
+    final creds = StoredAuthCredentials(
+      pubkey: session.pubkey,
+      npub: session.npub,
+      mode: StoredAuthMode.amber,
+      label: session.displayName,
+      picture: session.profile?.picture,
+      amberPackage: amberKey.signerPackage,
     );
-    _savedAccounts = vault.accounts;
+    await _persistActivatedCredentials(creds, fastRestore: false);
     _session = session;
     return session;
   }
@@ -265,20 +432,23 @@ class AuthRepository {
       (a) => a.pubkey == pubkey,
       orElse: () => throw StateError('Saved account not found.'),
     );
-    return _activateCredentials(target);
+    return _activateCredentials(target, fastRestore: true);
   }
 
   Future<AccountSession?> removeAccount(String pubkey) async {
     final wasActive = _session?.pubkey == pubkey;
     final vault = await _storage.removeAccount(pubkey);
     _savedAccounts = vault.accounts;
+    if (_preferences.amberFallbackSession?['pubkey'] == pubkey) {
+      await _preferences.setAmberFallbackSession(null);
+    }
 
     if (!wasActive) return _session;
     await _backend.logoutAccount();
     _session = null;
     final next = vault.activeAccount;
     if (next != null) {
-      return _activateCredentials(next);
+      return _activateCredentials(next, fastRestore: true);
     }
     return null;
   }
@@ -286,6 +456,7 @@ class AuthRepository {
   Future<void> logout() async {
     await _backend.logoutAccount();
     final vault = await _storage.setActivePubkey(null);
+    await _preferences.setAmberFallbackSession(null);
     _savedAccounts = vault.accounts;
     _session = null;
   }

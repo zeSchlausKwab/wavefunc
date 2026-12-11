@@ -25,6 +25,8 @@ class LibraryView extends StatefulWidget {
     required this.authViewModel,
     required this.onRequestLogin,
     required this.onOpenStationDetail,
+    this.isWideLayout = false,
+    this.resetListTick = 0,
   });
 
   final DiscoverViewModel discoverViewModel;
@@ -33,6 +35,8 @@ class LibraryView extends StatefulWidget {
   final AuthViewModel authViewModel;
   final VoidCallback onRequestLogin;
   final ValueChanged<Station> onOpenStationDetail;
+  final bool isWideLayout;
+  final int resetListTick;
 
   @override
   State<LibraryView> createState() => _LibraryViewState();
@@ -41,6 +45,16 @@ class LibraryView extends StatefulWidget {
 class _LibraryViewState extends State<LibraryView> {
   _LibrarySegment _segment = _LibrarySegment.lists;
   String? _playingListId;
+  FeaturedList? _openedList;
+  bool _openedListEditable = false;
+
+  @override
+  void didUpdateWidget(covariant LibraryView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.resetListTick != widget.resetListTick && _openedList != null) {
+      _openedList = null;
+    }
+  }
 
   Future<void> _openCreateList() async {
     if (!widget.authViewModel.isLoggedIn) {
@@ -103,6 +117,9 @@ class _LibraryViewState extends State<LibraryView> {
     if (confirmed == true) {
       try {
         await widget.discoverViewModel.deleteFavoritesList(list);
+        if (mounted && _openedList?.favoritesId == list.favoritesId) {
+          setState(() => _openedList = null);
+        }
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -120,26 +137,22 @@ class _LibraryViewState extends State<LibraryView> {
       final stations =
           await widget.discoverViewModel.resolveFeaturedListStations(list);
       if (stations.isNotEmpty) {
-        await widget.playerViewModel.playStation(stations.first);
+        await widget.playerViewModel.playStation(
+          stations.first,
+          queue: stations,
+          queueName: list.name,
+        );
       }
     } finally {
       if (mounted) setState(() => _playingListId = null);
     }
   }
 
-  void _openListSheet(FeaturedList list, {required bool editable}) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => CompactListDetailSheet(
-        list: list,
-        discoverViewModel: widget.discoverViewModel,
-        playerViewModel: widget.playerViewModel,
-        onOpenStationDetail: widget.onOpenStationDetail,
-        isEditableUserList: editable,
-      ),
-    );
+  void _openListInline(FeaturedList list, {required bool editable}) {
+    setState(() {
+      _openedList = list;
+      _openedListEditable = editable;
+    });
   }
 
   @override
@@ -153,6 +166,33 @@ class _LibraryViewState extends State<LibraryView> {
       builder: (context, _) {
         final vm = widget.discoverViewModel;
         final auth = widget.authViewModel;
+
+        if (_segment == _LibrarySegment.lists && _openedList != null) {
+          final currentList = _openedList!;
+          return PopScope(
+            canPop: false,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop && mounted) {
+                setState(() => _openedList = null);
+              }
+            },
+            child: InlineListDetailView(
+              list: currentList,
+              discoverViewModel: vm,
+              playerViewModel: widget.playerViewModel,
+              onOpenStationDetail: widget.onOpenStationDetail,
+              onBack: () => setState(() => _openedList = null),
+              isEditableUserList: _openedListEditable,
+              isWideLayout: widget.isWideLayout,
+              onEditList: _openedListEditable
+                  ? () => _openEditList(currentList)
+                  : null,
+              onDeleteList: _openedListEditable
+                  ? () => _confirmDeleteList(currentList)
+                  : null,
+            ),
+          );
+        }
 
         return Column(
           children: [
@@ -350,7 +390,7 @@ class _LibraryViewState extends State<LibraryView> {
                 child: _CompactListRow(
                   list: list,
                   isPlaying: _playingListId == list.favoritesId,
-                  onOpen: () => _openListSheet(list, editable: true),
+                  onOpen: () => _openListInline(list, editable: true),
                   onPlayFirst: () => _playFirstInList(list),
                   onEdit: () => _openEditList(list),
                   onDelete: () => _confirmDeleteList(list),
@@ -378,7 +418,7 @@ class _LibraryViewState extends State<LibraryView> {
                   list: list,
                   curated: true,
                   isPlaying: _playingListId == list.favoritesId,
-                  onOpen: () => _openListSheet(list, editable: false),
+                  onOpen: () => _openListInline(list, editable: false),
                   onPlayFirst: () => _playFirstInList(list),
                 ),
               ),

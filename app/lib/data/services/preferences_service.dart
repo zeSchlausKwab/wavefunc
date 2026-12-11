@@ -15,6 +15,7 @@ class PreferencesService {
   static const _keyNip38Enabled = 'wavefunc_nip38_status_enabled';
   static const _keyOnboardingDone = 'wavefunc_onboarding_done_v1';
   static const _keyNip60EnabledPrefix = 'wavefunc_nip60_enabled_v1_';
+  static const _keyAmberFallbackSession = 'wavefunc_amber_fallback_session_v1';
 
   final SharedPreferences _prefs;
 
@@ -92,4 +93,25 @@ class PreferencesService {
 
   Future<void> setNip60EnabledForAccount(String pubkey, bool enabled) =>
       _prefs.setBool('$_keyNip60EnabledPrefix$pubkey', enabled);
+
+  /// Non-secret fallback metadata for an active Android NIP-55 Amber session
+  /// (pubkey, npub, label, picture, amberPackage — never stores any secret key).
+  Map<String, dynamic>? get amberFallbackSession {
+    final raw = _prefs.getString(_keyAmberFallbackSession);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> setAmberFallbackSession(Map<String, dynamic>? session) async {
+    if (session == null) {
+      await _prefs.remove(_keyAmberFallbackSession);
+      return;
+    }
+    await _prefs.setString(_keyAmberFallbackSession, jsonEncode(session));
+  }
 }

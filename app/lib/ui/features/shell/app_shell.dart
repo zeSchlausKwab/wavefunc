@@ -58,6 +58,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   static const double _desktopBreakpoint = 1180;
 
   int _selectedIndex = 0;
+  int _libraryResetTick = 0;
   bool _communityLoaded = false;
   bool _onboardingPromptChecked = false;
   InspectorState? _inspector;
@@ -117,6 +118,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _selectTab(int index) {
+    if (index == _selectedIndex) {
+      if (index == 0 && widget.discoverViewModel.activeList != null) {
+        widget.discoverViewModel.clearActiveList();
+      } else if (index == 3) {
+        setState(() => _libraryResetTick++);
+      }
+      return;
+    }
     setState(() => _selectedIndex = index);
     if (index == 2 && !_communityLoaded) {
       _communityLoaded = true;
@@ -321,23 +330,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _openFeaturedList(FeaturedList list) {
-    if (_isWideViewport) {
-      _selectTab(0);
-      widget.discoverViewModel.openListInStage(list);
-      return;
-    }
-
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => CompactListDetailSheet(
-        list: list,
-        discoverViewModel: widget.discoverViewModel,
-        playerViewModel: widget.playerViewModel,
-        onOpenStationDetail: _openStationDetail,
-      ),
-    );
+    _selectTab(0);
+    widget.discoverViewModel.openListInStage(list);
   }
 
   void _openExpandedPlayer() {
@@ -443,6 +437,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             authViewModel: widget.authViewModel,
             onRequestLogin: _openLoginSheet,
             onOpenStationDetail: _openStationDetail,
+            isWideLayout: isWide,
+            resetListTick: _libraryResetTick,
           ),
           SettingsView(
             discoverViewModel: widget.discoverViewModel,
@@ -472,30 +468,46 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             ),
           );
 
-          return Scaffold(
-            body: mobileBody,
-            bottomNavigationBar: Container(
-              decoration: const BoxDecoration(
-                color: SonicColors.foundation,
-                border: Border(
-                  top: BorderSide(color: SonicColors.ink, width: 2.5),
-                ),
-              ),
-              child: SafeArea(
-                top: false,
-                child: Row(
-                  children: [
-                    for (var i = 0; i < navItems.length; i++)
-                      _BottomNavSlot(
-                        icon: navItems[i].$1,
-                        label: navItems[i].$2,
-                        selected: _selectedIndex == i,
-                        onTap: () => _selectTab(i),
+          return ListenableBuilder(
+            listenable: widget.discoverViewModel,
+            builder: (context, _) {
+              final hasInlineDiscoverList =
+                  _selectedIndex == 0 &&
+                  widget.discoverViewModel.activeList != null;
+              return PopScope(
+                canPop: !hasInlineDiscoverList,
+                onPopInvokedWithResult: (didPop, _) {
+                  if (!didPop && hasInlineDiscoverList) {
+                    widget.discoverViewModel.clearActiveList();
+                  }
+                },
+                child: Scaffold(
+                  body: mobileBody,
+                  bottomNavigationBar: Container(
+                    decoration: const BoxDecoration(
+                      color: SonicColors.foundation,
+                      border: Border(
+                        top: BorderSide(color: SonicColors.ink, width: 2.5),
                       ),
-                  ],
+                    ),
+                    child: SafeArea(
+                      top: false,
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < navItems.length; i++)
+                            _BottomNavSlot(
+                              icon: navItems[i].$1,
+                              label: navItems[i].$2,
+                              selected: _selectedIndex == i,
+                              onTap: () => _selectTab(i),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           );
         }
 
@@ -536,6 +548,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               if (!_isTextInputFocused) {
                 widget.playerViewModel.toggleMute();
               }
+            },
+            const SingleActivator(LogicalKeyboardKey.mediaTrackNext): () {
+              widget.playerViewModel.skipToNext();
+            },
+            const SingleActivator(LogicalKeyboardKey.mediaTrackPrevious): () {
+              widget.playerViewModel.skipToPrevious();
             },
             const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
           },

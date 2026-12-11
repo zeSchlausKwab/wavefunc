@@ -94,6 +94,10 @@ class PlayerViewModel extends ChangeNotifier {
     final previousTrack = _snapshot.metadata?.displaySong;
     _snapshot = next;
     _recordSong(next);
+    if (next.station != null && next.station!.address != previousStationId) {
+      _sessionId = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+      unawaited(_repository.recordRecentStation(next.station!.address));
+    }
     notifyListeners();
 
     if (next.phase == PlayerPhase.playing &&
@@ -112,11 +116,25 @@ class PlayerViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> playStation(Station station, {int streamIndex = 0}) async {
+  Future<void> playStation(
+    Station station, {
+    int streamIndex = 0,
+    List<Station>? queue,
+    String? queueName,
+  }) async {
     _sessionId = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
     await _repository.recordRecentStation(station.address);
-    await _engine.playStation(station, streamIndex: streamIndex);
+    await _engine.playStation(
+      station,
+      streamIndex: streamIndex,
+      queue: queue,
+      queueName: queueName,
+    );
   }
+
+  Future<void> skipToNext() => _engine.skipToNextStation();
+
+  Future<void> skipToPrevious() => _engine.skipToPreviousStation();
 
   /// Play a Blossom-backed saved song directly through the native audio engine.
   Future<void> playSavedSong(SavedSong song) async {
@@ -151,16 +169,22 @@ class PlayerViewModel extends ChangeNotifier {
     await _engine.playStation(pseudoStation);
   }
 
-  Future<void> togglePlayStation(Station station) async {
+  Future<void> togglePlayStation(
+    Station station, {
+    List<Station>? queue,
+    String? queueName,
+  }) async {
     if (_snapshot.station?.address == station.address) {
       if (_snapshot.isPlaying || _snapshot.isBusy) {
         await pause();
+      } else if (queue != null && queue.length > 1 && !_snapshot.hasQueue) {
+        await playStation(station, queue: queue, queueName: queueName);
       } else {
         await resume();
       }
       return;
     }
-    await playStation(station);
+    await playStation(station, queue: queue, queueName: queueName);
   }
 
   Future<void> selectStream(int streamIndex) =>

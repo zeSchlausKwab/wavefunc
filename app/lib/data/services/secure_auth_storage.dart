@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 enum StoredAuthMode { localKey, bunker, amber }
@@ -11,6 +12,7 @@ class StoredAuthCredentials {
     required this.npub,
     required this.mode,
     this.label,
+    this.picture,
     this.nsec,
     this.bunkerUri,
     this.bunkerAppNsec,
@@ -21,6 +23,7 @@ class StoredAuthCredentials {
   final String npub;
   final StoredAuthMode mode;
   final String? label;
+  final String? picture;
   final String? nsec;
   final String? bunkerUri;
   final String? bunkerAppNsec;
@@ -31,6 +34,7 @@ class StoredAuthCredentials {
         'npub': npub,
         'mode': mode.name,
         'label': label,
+        'picture': picture,
         'nsec': nsec,
         'bunkerUri': bunkerUri,
         'bunkerAppNsec': bunkerAppNsec,
@@ -56,6 +60,7 @@ class StoredAuthCredentials {
       npub: npub,
       mode: mode,
       label: json['label'] as String?,
+      picture: json['picture'] as String?,
       nsec: json['nsec'] as String?,
       bunkerUri: json['bunkerUri'] as String?,
       bunkerAppNsec: json['bunkerAppNsec'] as String?,
@@ -166,7 +171,9 @@ class SecureAuthStorage {
           );
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[WaveFunc] SecureAuthStorage.readVault failed: $e');
+    }
     return const StoredSessionVault();
   }
 

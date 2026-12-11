@@ -59,14 +59,24 @@ Future<void> main() async {
 
   unawaited(DesktopShellService.instance.attachPlayer(playerViewModel));
 
-  // Boot relay sync + saved Nostr session asynchronously so frame 1 is instant.
+  // Restore any persisted Nostr session locally (<10ms, zero network I/O)
+  // BEFORE frame 1 so the user stays signed in seamlessly across app restarts.
+  await authViewModel.restorePersistedSession();
+
+  // Boot relay sync, secondary auth/wallet services, fresh profile hydration,
+  // favorites & crate asynchronously so frame 1 stays instant.
   unawaited(
     Future<void>(() async {
-      await discoverViewModel.initialize();
-      await authViewModel.initialize();
+      await Future.wait([
+        discoverViewModel.initialize(),
+        authViewModel.initializeSecondaryServices(),
+      ]);
       if (authViewModel.isLoggedIn) {
-        await discoverViewModel.syncUserFavorites();
-        await crateViewModel.refresh();
+        await Future.wait([
+          discoverViewModel.syncUserFavorites(),
+          crateViewModel.refresh(),
+          authViewModel.refreshActiveProfile(),
+        ]);
       }
     }),
   );

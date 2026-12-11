@@ -66,6 +66,9 @@ Future<FrbGeneratedAccount> generateAccount() =>
 Future<FrbAccountSessionInfo> loginWithNsec({required String secret}) =>
     RustLib.instance.api.crateApiWavefuncLoginWithNsec(secret: secret);
 
+Future<FrbAccountSessionInfo> restoreNsecSession({required String secret}) =>
+    RustLib.instance.api.crateApiWavefuncRestoreNsecSession(secret: secret);
+
 Future<FrbBunkerLoginResult> loginWithBunker({
   required String bunkerUri,
   String? appNsec,
@@ -74,10 +77,26 @@ Future<FrbBunkerLoginResult> loginWithBunker({
   appNsec: appNsec,
 );
 
+Future<FrbBunkerLoginResult> restoreBunkerSession({
+  required String bunkerUri,
+  required String appNsec,
+  required String pubkeyOrNpub,
+}) => RustLib.instance.api.crateApiWavefuncRestoreBunkerSession(
+  bunkerUri: bunkerUri,
+  appNsec: appNsec,
+  pubkeyOrNpub: pubkeyOrNpub,
+);
+
 Future<FrbAccountSessionInfo> loginWithAmber({required String pubkeyOrNpub}) =>
     RustLib.instance.api.crateApiWavefuncLoginWithAmber(
       pubkeyOrNpub: pubkeyOrNpub,
     );
+
+Future<FrbAccountSessionInfo> restoreAmberSession({
+  required String pubkeyOrNpub,
+}) => RustLib.instance.api.crateApiWavefuncRestoreAmberSession(
+  pubkeyOrNpub: pubkeyOrNpub,
+);
 
 Future<FrbNostrConnectChallenge> startNostrConnectSession({
   String? relayUrl,

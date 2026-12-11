@@ -64,6 +64,7 @@ class AuthViewModel extends ChangeNotifier {
   bool _isBusy = false;
   bool _isWalletBusy = false;
   bool _isNip60Syncing = false;
+  bool _disposed = false;
   String? _nip60SyncError;
   bool _nip38Enabled = false;
   String? _errorMessage;
@@ -131,14 +132,40 @@ class AuthViewModel extends ChangeNotifier {
     return res ?? false;
   }
 
-  Future<void> initialize() async {
+  /// Fast local session restoration (zero network I/O) safe to await before
+  /// the first frame renders so the user never sees a "Sign In" or onboarding
+  /// flash after closing and reopening the app.
+  Future<void> restorePersistedSession() async {
+    _session = await _authRepository.restoreSession();
+    if (_session != null && !hasCompletedOnboarding) {
+      await _authRepository.setOnboardingCompleted(true);
+    }
+    notifyListeners();
+  }
+
+  /// Restores secondary platform/wallet services asynchronously after launch.
+  Future<void> initializeSecondaryServices() async {
     _isAmberAvailable =
         supportsAmberPlatform && await _authRepository.isAmberAvailable();
-    _session = await _authRepository.restoreSession();
     _nwcStatus = await _authRepository.restoreNwc();
     notifyListeners();
     // NIP-60 wallet is OFF by default; only load & sync if enabled for this account.
     unawaited(_syncCashuForActiveSession());
+  }
+
+  /// Hydrates the active user's fresh `kind 0` profile in the background once
+  /// relays are online without blocking app boot.
+  Future<void> refreshActiveProfile() async {
+    final updated = await _authRepository.refreshActiveProfile();
+    if (updated != null) {
+      _session = updated;
+      notifyListeners();
+    }
+  }
+
+  Future<void> initialize() async {
+    await restorePersistedSession();
+    await initializeSecondaryServices();
   }
 
   Future<void> _syncCashuForActiveSession() async {
@@ -207,6 +234,7 @@ class AuthViewModel extends ChangeNotifier {
       final generated = await _authRepository.generateAccount();
       _lastGeneratedAccount = generated;
       _session = await _authRepository.loginWithNsec(generated.nsec);
+      await _authRepository.setOnboardingCompleted(true);
       unawaited(_syncCashuForActiveSession());
       return generated;
     });
@@ -216,6 +244,7 @@ class AuthViewModel extends ChangeNotifier {
     final res = await _runAuth(() async {
       _lastGeneratedAccount = null;
       _session = await _authRepository.loginWithNsec(secret);
+      await _authRepository.setOnboardingCompleted(true);
       unawaited(_syncCashuForActiveSession());
       return true;
     });
@@ -226,6 +255,7 @@ class AuthViewModel extends ChangeNotifier {
     final res = await _runAuth(() async {
       _lastGeneratedAccount = null;
       _session = await _authRepository.loginWithBunker(bunkerUri);
+      await _authRepository.setOnboardingCompleted(true);
       unawaited(_syncCashuForActiveSession());
       return true;
     });
@@ -248,6 +278,7 @@ class AuthViewModel extends ChangeNotifier {
     final res = await _runAuth(() async {
       _lastGeneratedAccount = null;
       _session = await _authRepository.awaitNostrConnect(sessionId);
+      await _authRepository.setOnboardingCompleted(true);
       unawaited(_syncCashuForActiveSession());
       return true;
     });
@@ -261,6 +292,7 @@ class AuthViewModel extends ChangeNotifier {
     final res = await _runAuth(() async {
       _lastGeneratedAccount = null;
       _session = await _authRepository.loginWithAmber();
+      await _authRepository.setOnboardingCompleted(true);
       unawaited(_syncCashuForActiveSession());
       return true;
     });
@@ -270,7 +302,9 @@ class AuthViewModel extends ChangeNotifier {
   Future<bool> switchAccount(String pubkey) async {
     final res = await _runAuth(() async {
       _session = await _authRepository.switchAccount(pubkey);
+      await _authRepository.setOnboardingCompleted(true);
       unawaited(_syncCashuForActiveSession());
+      unawaited(refreshActiveProfile());
       return true;
     });
     return res ?? false;
@@ -506,6 +540,18 @@ class AuthViewModel extends ChangeNotifier {
   void clearError() {
     _errorMessage = null;
     notifyListeners();
+  }
+
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 
   Future<T?> _runAuth<T>(Future<T> Function() fn) async {

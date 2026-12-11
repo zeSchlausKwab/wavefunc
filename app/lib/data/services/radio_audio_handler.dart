@@ -18,7 +18,15 @@ abstract class RadioPlaybackEngine {
   Stream<PlayerSnapshot> get snapshotStream;
   PlayerSnapshot get currentSnapshot;
 
-  Future<void> playStation(Station station, {int streamIndex = 0});
+  Future<void> playStation(
+    Station station, {
+    int streamIndex = 0,
+    List<Station>? queue,
+    String? queueName,
+    bool preserveQueue = false,
+  });
+  Future<void> skipToNextStation();
+  Future<void> skipToPreviousStation();
   Future<void> selectStream(int streamIndex);
   Future<void> pause();
   Future<void> resume();
@@ -186,6 +194,14 @@ class RadioAudioHandler extends BaseAudioHandler
   bool _shouldBePlaying = false;
   bool _resumeAfterInterruption = false;
   bool _isDucked = false;
+  List<Station> _stationQueue = const [];
+  int _stationQueueIndex = -1;
+  String? _queueName;
+
+  bool get _hasStationQueue =>
+      _stationQueue.length > 1 &&
+      _stationQueueIndex >= 0 &&
+      _stationQueueIndex < _stationQueue.length;
 
   @override
   Stream<PlayerSnapshot> get snapshotStream => _snapshotController.stream;
@@ -425,22 +441,32 @@ class RadioAudioHandler extends BaseAudioHandler
       }[_player.processingState]!;
     }
 
+    final hasQueue = _hasStationQueue;
+    final activeQueueIndex = hasQueue
+        ? _stationQueueIndex
+        : (queue.value.isNotEmpty ? 0 : null);
+
     playbackState.add(
       playbackState.value.copyWith(
         controls: [
+          if (hasQueue) MediaControl.skipToPrevious,
           if (playing) MediaControl.pause else MediaControl.play,
+          if (hasQueue) MediaControl.skipToNext,
           MediaControl.stop,
         ],
-        systemActions: const {
+        systemActions: {
           MediaAction.play,
           MediaAction.pause,
           MediaAction.playPause,
           MediaAction.stop,
+          if (hasQueue) MediaAction.skipToPrevious,
+          if (hasQueue) MediaAction.skipToNext,
+          if (hasQueue) MediaAction.skipToQueueItem,
         },
-        androidCompactActionIndices: const [0, 1],
+        androidCompactActionIndices: hasQueue ? const [0, 1, 2] : const [0, 1],
         processingState: processingState,
         playing: playing,
-        queueIndex: queue.value.isNotEmpty ? 0 : null,
+        queueIndex: activeQueueIndex,
         updatePosition: _player.position,
         bufferedPosition: _player.bufferedPosition,
         speed: playing ? _player.speed : 0.0,
@@ -507,7 +533,7 @@ class RadioAudioHandler extends BaseAudioHandler
     final artStr = station.thumbnail?.trim() ?? '';
 
     final fingerprint =
-        '${station.address}|$songTitle|$artistLine|$albumLine|$artStr';
+        '${station.address}|$_stationQueueIndex|${_stationQueue.length}|$songTitle|$artistLine|$albumLine|$artStr';
     if (!force && fingerprint == _lastOsMediaFingerprint) {
       return;
     }
@@ -520,7 +546,17 @@ class RadioAudioHandler extends BaseAudioHandler
       metadata,
       revision: rev,
     );
-    queue.add(<MediaItem>[item]);
+    if (_hasStationQueue) {
+      final osQueue = <MediaItem>[
+        for (var i = 0; i < _stationQueue.length; i++)
+          i == _stationQueueIndex
+              ? item
+              : buildOsMediaItem(_stationQueue[i], null, revision: 0),
+      ];
+      queue.add(osQueue);
+    } else {
+      queue.add(<MediaItem>[item]);
+    }
     mediaItem.add(item);
     // Re-broadcast PlaybackState immediately and once more after AudioService's
     // background setMetadata thread completes so PLAYBACK_STATE_EXTRAS_KEY_MEDIA_ID
@@ -575,12 +611,54 @@ class RadioAudioHandler extends BaseAudioHandler
     unawaited(_attemptStream(station, idx, gen, clearMetadata: false));
   }
 
+  (List<Station>, int) _normalizeQueue(List<Station> raw, Station current) {
+    final seen = <String>{};
+    final deduped = <Station>[];
+    for (final s in raw) {
+      if (seen.add(s.address)) {
+        deduped.add(s);
+      }
+    }
+    var idx = deduped.indexWhere((s) => s.address == current.address);
+    if (idx < 0) {
+      deduped.insert(0, current);
+      idx = 0;
+    }
+    return (deduped, idx);
+  }
+
   @override
-  Future<void> playStation(Station station, {int streamIndex = 0}) async {
+  Future<void> playStation(
+    Station station, {
+    int streamIndex = 0,
+    List<Station>? queue,
+    String? queueName,
+    bool preserveQueue = false,
+  }) async {
     _cancelReconnectTimer();
     _cancelBufferingWatchdog();
     _resumeAfterInterruption = false;
     _isDucked = false;
+
+    if (queue != null && queue.isNotEmpty) {
+      final normalized = _normalizeQueue(queue, station);
+      _stationQueue = List<Station>.unmodifiable(normalized.$1);
+      _stationQueueIndex = normalized.$2;
+      _queueName = queueName?.trim().isNotEmpty == true
+          ? queueName!.trim()
+          : null;
+    } else if (preserveQueue && _stationQueue.isNotEmpty) {
+      final idx = _stationQueue.indexWhere(
+        (s) => s.address == station.address,
+      );
+      if (idx >= 0) {
+        _stationQueueIndex = idx;
+      }
+    } else {
+      _stationQueue = const [];
+      _stationQueueIndex = -1;
+      _queueName = null;
+    }
 
     if (station.streams.isEmpty) {
       _shouldBePlaying = false;
@@ -589,8 +667,13 @@ class RadioAudioHandler extends BaseAudioHandler
           station: station,
           phase: PlayerPhase.failed,
           errorMessage: 'Station has no playable streams.',
+          queueStations: _stationQueue,
+          queueIndex: _stationQueueIndex,
+          queueName: _queueName,
+          clearQueue: _stationQueue.isEmpty,
         ),
       );
+      _updateOsMediaItem(station, null, force: true);
       _broadcastCurrentPlaybackState();
       _syncKeepAlive();
       return;
@@ -605,6 +688,37 @@ class RadioAudioHandler extends BaseAudioHandler
     _syncKeepAlive();
 
     await _attemptStream(station, safeIndex, gen, clearMetadata: true);
+  }
+
+  @override
+  Future<void> skipToNext() => skipToNextStation();
+
+  @override
+  Future<void> skipToPrevious() => skipToPreviousStation();
+
+  @override
+  Future<void> skipToQueueItem(int index) async {
+    if (!_hasStationQueue) return;
+    if (index < 0 || index >= _stationQueue.length) return;
+    _stationQueueIndex = index;
+    await playStation(_stationQueue[index], preserveQueue: true);
+  }
+
+  @override
+  Future<void> skipToNextStation() async {
+    if (!_hasStationQueue) return;
+    final nextIndex = (_stationQueueIndex + 1) % _stationQueue.length;
+    _stationQueueIndex = nextIndex;
+    await playStation(_stationQueue[nextIndex], preserveQueue: true);
+  }
+
+  @override
+  Future<void> skipToPreviousStation() async {
+    if (!_hasStationQueue) return;
+    final prevIndex =
+        (_stationQueueIndex - 1 + _stationQueue.length) % _stationQueue.length;
+    _stationQueueIndex = prevIndex;
+    await playStation(_stationQueue[prevIndex], preserveQueue: true);
   }
 
   Future<void> _attemptStream(
@@ -624,6 +738,10 @@ class RadioAudioHandler extends BaseAudioHandler
             : PlayerPhase.loading,
         clearMetadata: clearMetadata,
         clearError: true,
+        queueStations: _stationQueue,
+        queueIndex: _stationQueueIndex,
+        queueName: _queueName,
+        clearQueue: _stationQueue.isEmpty,
       ),
     );
     _updateOsMediaItem(
@@ -784,7 +902,7 @@ class RadioAudioHandler extends BaseAudioHandler
   Future<void> selectStream(int streamIndex) async {
     final station = _snapshot.station;
     if (station == null) return;
-    await playStation(station, streamIndex: streamIndex);
+    await playStation(station, streamIndex: streamIndex, preserveQueue: true);
   }
 
   @override
@@ -813,7 +931,7 @@ class RadioAudioHandler extends BaseAudioHandler
         0,
         station.streams.isEmpty ? 0 : station.streams.length - 1,
       );
-      await playStation(station, streamIndex: idx);
+      await playStation(station, streamIndex: idx, preserveQueue: true);
       return;
     }
 
@@ -878,6 +996,9 @@ class RadioAudioHandler extends BaseAudioHandler
     _isDucked = false;
     _reconnectAttempt = 0;
     _lastOsMediaFingerprint = null;
+    _stationQueue = const [];
+    _stationQueueIndex = -1;
+    _queueName = null;
     _mediaStateSyncTimer?.cancel();
     _mediaStateSyncTimer = null;
     _cancelReconnectTimer();
@@ -897,6 +1018,7 @@ class RadioAudioHandler extends BaseAudioHandler
         clearStream: true,
         clearMetadata: true,
         clearError: true,
+        clearQueue: true,
       ),
     );
     queue.add(const <MediaItem>[]);
@@ -925,7 +1047,7 @@ class RadioAudioHandler extends BaseAudioHandler
   Future<void> retry() async {
     final station = _snapshot.station;
     if (station == null) return;
-    await playStation(station, streamIndex: 0);
+    await playStation(station, streamIndex: 0, preserveQueue: true);
   }
 
   @override

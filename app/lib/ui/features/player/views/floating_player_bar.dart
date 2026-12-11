@@ -86,11 +86,11 @@ class FloatingPlayerBar extends StatelessWidget {
                         children: [
                           StationThumbnail(
                             url: station.thumbnail,
-                            size: 44,
+                            size: snap.hasQueue ? 40 : 44,
                             borderWidth: 2,
                             highlight: snap.isPlaying,
                           ),
-                          const SizedBox(width: 10),
+                          SizedBox(width: snap.hasQueue ? 8 : 10),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -125,12 +125,27 @@ class FloatingPlayerBar extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(width: 6),
+                          if (snap.hasQueue) ...[
+                            _DockControlButton(
+                              icon: Icons.skip_previous,
+                              tooltip: 'Previous station',
+                              size: 32,
+                              iconSize: 19,
+                              backgroundColor: SonicColors.thumbnailDark,
+                              foregroundColor: SonicColors.foundation,
+                              onTap: playerViewModel.skipToPrevious,
+                            ),
+                            const SizedBox(width: 4),
+                          ],
                           _DockControlButton(
                             icon: snap.isPlaying
                                 ? Icons.pause
                                 : (snap.phase == PlayerPhase.failed
                                     ? Icons.refresh
                                     : Icons.play_arrow),
+                            tooltip: snap.isPlaying ? 'Pause' : 'Play',
+                            size: snap.hasQueue ? 36 : 38,
+                            iconSize: snap.hasQueue ? 21 : 22,
                             backgroundColor: snap.isPlaying
                                 ? SonicColors.voltageCyan
                                 : SonicColors.signalRed,
@@ -148,9 +163,24 @@ class FloatingPlayerBar extends StatelessWidget {
                               }
                             },
                           ),
-                          const SizedBox(width: 6),
+                          if (snap.hasQueue) ...[
+                            const SizedBox(width: 4),
+                            _DockControlButton(
+                              icon: Icons.skip_next,
+                              tooltip: 'Next station',
+                              size: 32,
+                              iconSize: 19,
+                              backgroundColor: SonicColors.thumbnailDark,
+                              foregroundColor: SonicColors.foundation,
+                              onTap: playerViewModel.skipToNext,
+                            ),
+                          ],
+                          SizedBox(width: snap.hasQueue ? 4 : 6),
                           _DockControlButton(
                             icon: Icons.stop,
+                            tooltip: 'Stop',
+                            size: snap.hasQueue ? 32 : 38,
+                            iconSize: snap.hasQueue ? 18 : 22,
                             backgroundColor: SonicColors.thumbnailDark,
                             foregroundColor: SonicColors.foundation,
                             onTap: playerViewModel.stop,
@@ -178,12 +208,14 @@ class FloatingPlayerBar extends StatelessWidget {
     if (snap.isBusy) {
       return 'LOCKING FREQUENCY...';
     }
+    final pos = snap.queuePositionLabel;
+    final prefix = pos != null ? '$pos • ' : '';
     final artist = snap.metadata?.displayArtist;
     if (artist != null) {
-      return '$artist • ${snap.station!.name}'.toUpperCase();
+      return '$prefix$artist • ${snap.station!.name}'.toUpperCase();
     }
     final badge = snap.activeStream?.formatBadge ?? 'LIVE';
-    return '${snap.station!.name} • $badge'.toUpperCase();
+    return '$prefix${snap.station!.name} • $badge'.toUpperCase();
   }
 }
 
@@ -193,6 +225,9 @@ class _DockControlButton extends StatelessWidget {
     required this.backgroundColor,
     required this.foregroundColor,
     required this.onTap,
+    this.tooltip,
+    this.size = 38,
+    this.iconSize = 22,
     this.loading = false,
   });
 
@@ -200,15 +235,18 @@ class _DockControlButton extends StatelessWidget {
   final Color backgroundColor;
   final Color foregroundColor;
   final VoidCallback onTap;
+  final String? tooltip;
+  final double size;
+  final double iconSize;
   final bool loading;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final child = GestureDetector(
       onTap: onTap,
       child: Container(
-        width: 38,
-        height: 38,
+        width: size,
+        height: size,
         decoration: BoxDecoration(
           color: backgroundColor,
           border: Border.all(color: SonicColors.foundation, width: 1.5),
@@ -216,15 +254,17 @@ class _DockControlButton extends StatelessWidget {
         alignment: Alignment.center,
         child: loading
             ? SizedBox(
-                width: 16,
-                height: 16,
+                width: 15,
+                height: 15,
                 child: CircularProgressIndicator(
                   strokeWidth: 2,
                   color: foregroundColor,
                 ),
               )
-            : Icon(icon, color: foregroundColor, size: 22),
+            : Icon(icon, color: foregroundColor, size: iconSize),
       ),
     );
+    if (tooltip == null) return child;
+    return Tooltip(message: tooltip!, child: child);
   }
 }

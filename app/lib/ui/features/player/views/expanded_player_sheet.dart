@@ -88,6 +88,47 @@ class ExpandedPlayerSheet extends StatelessWidget {
                       ),
                     ],
                   ),
+                  if (snap.hasQueue) ...[
+                    const SizedBox(height: 10),
+                    SonicPlate(
+                      backgroundColor: SonicColors.ink,
+                      shadowColor: SonicColors.voltageCyan,
+                      shadowOffset: const Offset(2, 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.queue_music,
+                            size: 15,
+                            color: SonicColors.voltageCyan,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              (snap.queueName ?? 'STATION LIST').toUpperCase(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: SonicMachineTheme.labelTech(
+                                fontSize: 9.5,
+                                color: SonicColors.foundation,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            snap.queuePositionLabel ?? '',
+                            style: SonicMachineTheme.labelTech(
+                              fontSize: 9.5,
+                              color: SonicColors.voltageCyan,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 16),
 
                   // ── Artwork + Station & Track Headline ──
@@ -173,6 +214,14 @@ class ExpandedPlayerSheet extends StatelessWidget {
                     spacing: 10,
                     runSpacing: 10,
                     children: [
+                      if (snap.hasQueue)
+                        SonicPowerButton(
+                          label: 'Prev',
+                          icon: Icons.skip_previous,
+                          primary: false,
+                          compact: true,
+                          onPressed: playerViewModel.skipToPrevious,
+                        ),
                       SonicPowerButton(
                         label: (snap.isPlaying || snap.isBusy) ? 'Pause' : 'Transmit',
                         icon: (snap.isPlaying || snap.isBusy)
@@ -189,6 +238,14 @@ class ExpandedPlayerSheet extends StatelessWidget {
                           }
                         },
                       ),
+                      if (snap.hasQueue)
+                        SonicPowerButton(
+                          label: 'Next',
+                          icon: Icons.skip_next,
+                          primary: false,
+                          compact: true,
+                          onPressed: playerViewModel.skipToNext,
+                        ),
                       if (hasTrack)
                         TrackCrateButton(
                           metadata: meta,

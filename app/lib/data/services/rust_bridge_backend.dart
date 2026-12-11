@@ -134,8 +134,13 @@ class RustBridgeBackend implements WavefuncBackend {
   }
 
   @override
-  Future<AccountSession> loginWithNsec(String secret) async {
-    final res = await frb.loginWithNsec(secret: secret);
+  Future<AccountSession> loginWithNsec(
+    String secret, {
+    bool fetchProfile = true,
+  }) async {
+    final res = fetchProfile
+        ? await frb.loginWithNsec(secret: secret)
+        : await frb.restoreNsecSession(secret: secret);
     return _mapSession(res);
   }
 
@@ -143,11 +148,23 @@ class RustBridgeBackend implements WavefuncBackend {
   Future<BunkerLoginResult> loginWithBunker(
     String bunkerUri, {
     String? appNsec,
+    String? knownPubkey,
+    bool fetchProfile = true,
   }) async {
-    final res = await frb.loginWithBunker(
-      bunkerUri: bunkerUri,
-      appNsec: appNsec,
-    );
+    final canRestoreLocally = knownPubkey != null &&
+        knownPubkey.trim().isNotEmpty &&
+        appNsec != null &&
+        appNsec.trim().isNotEmpty;
+    final res = canRestoreLocally
+        ? await frb.restoreBunkerSession(
+            bunkerUri: bunkerUri,
+            appNsec: appNsec,
+            pubkeyOrNpub: knownPubkey,
+          )
+        : await frb.loginWithBunker(
+            bunkerUri: bunkerUri,
+            appNsec: appNsec,
+          );
     return BunkerLoginResult(
       session: _mapSession(res.session),
       bunkerUri: res.bunkerUri,
@@ -156,8 +173,13 @@ class RustBridgeBackend implements WavefuncBackend {
   }
 
   @override
-  Future<AccountSession> loginWithAmber(String pubkeyOrNpub) async {
-    final res = await frb.loginWithAmber(pubkeyOrNpub: pubkeyOrNpub);
+  Future<AccountSession> loginWithAmber(
+    String pubkeyOrNpub, {
+    bool fetchProfile = true,
+  }) async {
+    final res = fetchProfile
+        ? await frb.loginWithAmber(pubkeyOrNpub: pubkeyOrNpub)
+        : await frb.restoreAmberSession(pubkeyOrNpub: pubkeyOrNpub);
     return _mapSession(res);
   }
 

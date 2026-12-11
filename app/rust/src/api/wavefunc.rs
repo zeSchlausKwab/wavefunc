@@ -676,6 +676,14 @@ pub async fn login_with_nsec(secret: String) -> Result<FrbAccountSessionInfo, St
         .map_err(|e| e.to_string())
 }
 
+pub async fn restore_nsec_session(secret: String) -> Result<FrbAccountSessionInfo, String> {
+    core()
+        .restore_nsec_session(&secret)
+        .await
+        .map(Into::into)
+        .map_err(|e| e.to_string())
+}
+
 pub async fn login_with_bunker(
     bunker_uri: String,
     app_nsec: Option<String>,
@@ -687,9 +695,29 @@ pub async fn login_with_bunker(
         .map_err(|e| e.to_string())
 }
 
+pub async fn restore_bunker_session(
+    bunker_uri: String,
+    app_nsec: String,
+    pubkey_or_npub: String,
+) -> Result<FrbBunkerLoginResult, String> {
+    core()
+        .restore_bunker_session(&bunker_uri, &app_nsec, &pubkey_or_npub)
+        .await
+        .map(Into::into)
+        .map_err(|e| e.to_string())
+}
+
 pub async fn login_with_amber(pubkey_or_npub: String) -> Result<FrbAccountSessionInfo, String> {
     core()
         .login_with_amber(&pubkey_or_npub)
+        .await
+        .map(Into::into)
+        .map_err(|e| e.to_string())
+}
+
+pub async fn restore_amber_session(pubkey_or_npub: String) -> Result<FrbAccountSessionInfo, String> {
+    core()
+        .restore_amber_session(&pubkey_or_npub)
         .await
         .map(Into::into)
         .map_err(|e| e.to_string())

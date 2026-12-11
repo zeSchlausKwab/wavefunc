@@ -284,7 +284,11 @@ class _DiscoverViewState extends State<DiscoverView> {
                           stations: vm.stations,
                           loading: vm.isLoadingActiveList,
                           onPlayFirst: vm.stations.isNotEmpty
-                              ? () => player.playStation(vm.stations.first)
+                              ? () => player.playStation(
+                                    vm.stations.first,
+                                    queue: vm.stations,
+                                    queueName: vm.activeList!.name,
+                                  )
                               : null,
                           onBack: vm.clearActiveList,
                         )
@@ -483,13 +487,23 @@ class _DiscoverViewState extends State<DiscoverView> {
                       SonicPowerButton(
                         icon: Icons.play_arrow,
                         label: 'Play ${vm.selectedGenre}',
-                        onPressed: dial.isEmpty ? null : () => player.playStation(dial.first),
+                        onPressed: dial.isEmpty
+                            ? null
+                            : () => player.playStation(
+                                  dial.first,
+                                  queue: dial,
+                                  queueName: vm.selectedGenre!.toUpperCase(),
+                                ),
                       ),
                       if (next != null) SonicPowerButton(
                         icon: Icons.skip_next,
                         label: 'Next station',
                         primary: false,
-                        onPressed: () => player.playStation(next),
+                        onPressed: () => player.playStation(
+                          next,
+                          queue: dial,
+                          queueName: vm.selectedGenre!.toUpperCase(),
+                        ),
                       ),
                     ]),
                   ),
@@ -676,6 +690,19 @@ class _DiscoverViewState extends State<DiscoverView> {
     );
   }
 
+  (List<Station>?, String?) _queueContextFor(DiscoverViewModel vm) {
+    if (vm.activeList != null && vm.stations.length > 1) {
+      return (vm.stations, vm.activeList!.name);
+    }
+    if (vm.selectedGenre != null) {
+      final dial = vm.genreDialStations;
+      if (dial.length > 1) {
+        return (dial, vm.selectedGenre!.toUpperCase());
+      }
+    }
+    return (null, null);
+  }
+
   Widget _buildCard(
     Station station,
     DiscoverViewModel vm,
@@ -683,13 +710,18 @@ class _DiscoverViewState extends State<DiscoverView> {
     AuthViewModel auth,
   ) {
     final isCurrent = player.currentStation?.address == station.address;
+    final queueCtx = _queueContextFor(vm);
     return StationCard(
       station: station,
       isCurrent: isCurrent,
       playerPhase: player.snapshot.phase,
       isBookmarked: vm.isBookmarked(station.address),
       socialCounts: vm.socialCountsFor(station.address),
-      onPlayToggle: () => player.togglePlayStation(station),
+      onPlayToggle: () => player.togglePlayStation(
+        station,
+        queue: queueCtx.$1,
+        queueName: queueCtx.$2,
+      ),
       onTapDetail: () => widget.onOpenStationDetail(station),
       onLike: () => _handleLike(station, vm, auth),
       onComment: () => widget.onOpenStationComment(station),
@@ -713,13 +745,18 @@ class _DiscoverViewState extends State<DiscoverView> {
     AuthViewModel auth,
   ) {
     final isCurrent = player.currentStation?.address == station.address;
+    final queueCtx = _queueContextFor(vm);
     return StationTableRow(
       station: station,
       isCurrent: isCurrent,
       playerPhase: player.snapshot.phase,
       isBookmarked: vm.isBookmarked(station.address),
       socialCounts: vm.socialCountsFor(station.address),
-      onPlayToggle: () => player.togglePlayStation(station),
+      onPlayToggle: () => player.togglePlayStation(
+        station,
+        queue: queueCtx.$1,
+        queueName: queueCtx.$2,
+      ),
       onTapDetail: () => widget.onOpenStationDetail(station),
       onLike: () => _handleLike(station, vm, auth),
       onComment: () => widget.onOpenStationComment(station),
@@ -781,7 +818,11 @@ class _GenreShelf extends StatelessWidget {
                           style: Theme.of(context).textTheme.titleSmall)),
                       IconButton(
                         tooltip: '${playing ? 'Pause' : 'Play'} ${station.name}',
-                        onPressed: () => player.togglePlayStation(station),
+                        onPressed: () => player.togglePlayStation(
+                          station,
+                          queue: stations,
+                          queueName: genre.toUpperCase(),
+                        ),
                         icon: Icon(playing ? Icons.pause : Icons.play_arrow),
                       ),
                     ]),
