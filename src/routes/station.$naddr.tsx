@@ -75,7 +75,8 @@ function useStationByNaddr(naddr: string, page: PublicPage): StationLoadState {
 
 function StationPage() {
   const { naddr } = Route.useParams();
-  const result = useStationByNaddr(naddr, Route.useLoaderData());
+  const loaderPage = Route.useLoaderData();
+  const result = useStationByNaddr(naddr, loaderPage);
   const router = useRouter();
 
   if (result.status !== "found") {
@@ -91,7 +92,12 @@ function StationPage() {
   return (
     <main className="mx-auto w-full max-w-7xl">
       <Link to="/browse/genres" className="mb-3 inline-block text-sm font-bold underline underline-offset-4">Browse genres</Link>
-      <StationDetail station={result.station} linkGenres />
+      <StationDetail
+        station={result.station}
+        linkGenres
+        genreCounts={loaderPage.kind === "station" ? loaderPage.genreCounts : undefined}
+        languageCounts={loaderPage.kind === "station" ? loaderPage.languageCounts : undefined}
+      />
     </main>
   );
 }

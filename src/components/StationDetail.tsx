@@ -1,6 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { stationGenres } from "../lib/genres";
 import {
+  isStationGenreLinkIndexable,
+  isStationLanguageLinkIndexable,
+  publicWebUrl,
+  resolveStationDescription,
+} from "../lib/publicPageMetadata";
+import {
   countryDisplayName,
   formatStationLocation,
   normalizeCountryCode,
@@ -43,6 +49,8 @@ interface StationDetailProps {
   onCommentFormFocused?: () => void;
   linkGenres?: boolean;
   headingLevel?: "h1" | "h2";
+  genreCounts?: Record<string, number>;
+  languageCounts?: Record<string, number>;
 }
 
 function formatCount(n: number): string {
@@ -91,6 +99,8 @@ export const StationDetail: React.FC<StationDetailProps> = ({
   onCommentFormFocused,
   linkGenres = false,
   headingLevel = "h1",
+  genreCounts,
+  languageCounts,
 }) => {
   const HeadingTag = headingLevel;
   const currentUser = useCurrentAccount();
@@ -183,6 +193,8 @@ export const StationDetail: React.FC<StationDetailProps> = ({
   })();
 
   const playLabel = selectedStreamRequiresExternal ? "Open stream source" : isCurrentlyPlaying ? "Pause" : "Play";
+  const thumbnailUrl = publicWebUrl(station.thumbnail);
+  const displayDescription = resolveStationDescription(station);
 
   return (
     <div className="@container/station w-full">
@@ -193,9 +205,9 @@ export const StationDetail: React.FC<StationDetailProps> = ({
 
           {/* Banner */}
           <div className="relative w-full aspect-video max-h-80 overflow-hidden border-b-4 border-on-background bg-on-background group">
-            {station.thumbnail ? (
+            {thumbnailUrl ? (
               <img
-                src={station.thumbnail}
+                src={thumbnailUrl}
                 alt={station.name || "Station"}
                 className="w-full h-full object-cover grayscale contrast-125 group-hover:grayscale-0 transition-all duration-500"
               />
@@ -233,9 +245,9 @@ export const StationDetail: React.FC<StationDetailProps> = ({
                 {station.name || "UNNAMED_STATION"}
               </HeadingTag>
               <PublisherBadge pubkey={station.pubkey} />
-              {station.description && (
+              {displayDescription && (
                 <p className="mt-3 break-words text-sm font-bold uppercase tracking-wider text-on-background/60 leading-relaxed">
-                  {station.description}
+                  {displayDescription}
                 </p>
               )}
             </div>
@@ -245,7 +257,16 @@ export const StationDetail: React.FC<StationDetailProps> = ({
                 {stationGenres(station.genres).map(genre => (
                   <span key={genre.slug} className="text-[10px] font-black uppercase tracking-widest px-2 py-1 border-2 border-on-background bg-surface-container-low">
                     {linkGenres
-                      ? <Link to="/genre/$slug" params={{ slug: genre.slug }} className="underline">{genre.name}</Link>
+                      ? (
+                        <Link
+                          to="/genre/$slug"
+                          params={{ slug: genre.slug }}
+                          rel={isStationGenreLinkIndexable(genre, genreCounts) ? undefined : "nofollow"}
+                          className="underline"
+                        >
+                          {genre.name}
+                        </Link>
+                      )
                       : genre.name}
                   </span>
                 ))}
@@ -332,6 +353,7 @@ export const StationDetail: React.FC<StationDetailProps> = ({
                               key={lang.slug}
                               to="/language/$slug"
                               params={{ slug: lang.slug }}
+                              rel={isStationLanguageLinkIndexable(lang, languageCounts) ? undefined : "nofollow"}
                               className="underline hover:text-primary"
                             >
                               {lang.name}

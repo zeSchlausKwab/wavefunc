@@ -41,9 +41,18 @@ export function isNoiseGenreLabel(label: string): boolean {
   return false;
 }
 
+export function resolveMinGenreStations(override?: number): number {
+  if (override !== undefined) return override;
+  if (typeof process !== "undefined" && process.env) {
+    const envMin = Number.parseInt(process.env.PUBLIC_SITEMAP_MIN_GENRE_STATIONS ?? "", 10);
+    if (Number.isFinite(envMin) && envMin >= 1) return envMin;
+  }
+  return SITEMAP_MIN_GENRE_STATIONS;
+}
+
 export function isIndexableGenre(
   entry: Pick<GenreEntry, "name" | "count">,
-  minStations = SITEMAP_MIN_GENRE_STATIONS,
+  minStations = resolveMinGenreStations(),
 ): boolean {
   return entry.count >= minStations && !isNoiseGenreLabel(entry.name);
 }

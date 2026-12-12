@@ -11,7 +11,7 @@ import { publicStationPointer } from "../src/lib/publicPageMetadata";
 test("a complete export replaces membership and removals atomically; ties and old event links survive rescans", async () => {
   const folder = mkdtempSync(join(tmpdir(), "wavefunc-index-"));
   const path = join(folder, "index.sqlite");
-  const index = openDirectoryIndex(path);
+  const index = openDirectoryIndex(path, { minSitemapGenreStations: 1 });
   const key = generateSecretKey();
   const event = (d: string, time: number, genre: string) => finalizeEvent({
     kind: 31237, content: "", created_at: time, tags: [["d", d], ["c", genre, "genre"]],
@@ -104,22 +104,58 @@ test("genre, country, and language taxonomies paginate cleanly and filter sitema
       expect(us.value.events).toHaveLength(28);
     }
 
-    // Languages taxonomy resolves ISO-639 codes to readable names
+    // Unfiltered genres/languages hide thin & noise entries to preserve crawl budget,
+    // while search and direct slug routes still expose them for listeners.
+    const browseGenres = await index.genres(1, "");
+    expect(browseGenres.status).toBe("found");
+    if (browseGenres.status === "found") {
+      expect(browseGenres.value.total).toBe(1);
+      expect(browseGenres.value.genres.map((g) => [g.slug, g.count])).toEqual([["jazz", 55]]);
+    }
+    const searchedTiny = await index.genres(1, "tiny");
+    expect(searchedTiny.status).toBe("found");
+    if (searchedTiny.status === "found") {
+      expect(searchedTiny.value.genres.map((g) => g.slug)).toEqual(["tiny-one~2doff-genre"]);
+    }
+
+    // Languages taxonomy resolves ISO-639 codes to readable names; unfiltered browse keeps only indexable languages (>= 3 stations)
     const languages = await index.languages(1, "");
     expect(languages.status).toBe("found");
     if (languages.status === "found") {
       expect(languages.value.languages.map((l) => [l.slug, l.name, l.count])).toEqual([
         ["en", "English", 28],
         ["de", "German", 27],
-        ["ja", "Japanese", 1],
       ]);
     }
+    expect(index.topLanguages(12).map((l) => l.slug)).toEqual(["en", "de"]);
+    const searchedJa = await index.languages(1, "japanese");
+    expect(searchedJa.status).toBe("found");
+    if (searchedJa.status === "found") {
+      expect(searchedJa.value.languages.map((l) => [l.slug, l.name, l.count])).toEqual([["ja", "Japanese", 1]]);
+    }
 
-    // Related and recent stations return valid events
+    // Direct count lookups distinguish known counts from unknown slugs
+    expect(index.genreCounts(["jazz", "tiny-one~2doff-genre", "192kbps", "missing"])).toEqual({
+      jazz: 55,
+      "tiny-one~2doff-genre": 1,
+      "192kbps": 55,
+      missing: 0,
+    });
+    expect(index.languageCounts(["en", "ja", "missing"])).toEqual({
+      en: 28,
+      ja: 1,
+      missing: 0,
+    });
+
+    // Related and recent stations return valid events (falling back to recent stations when genre/country yield none)
     expect(index.recentStations(5)).toHaveLength(5);
     const related = index.relatedStations(publicStationPointer(events[0]!), ["jazz"], "US", 4);
     expect(related).toHaveLength(4);
     expect(related.some((e) => e.id === events[0]!.id)).toBe(false);
+    const soloAddr = publicStationPointer(events[events.length - 1]!);
+    const fallbackRelated = index.relatedStations(soloAddr, [], undefined, 4);
+    expect(fallbackRelated).toHaveLength(4);
+    expect(fallbackRelated.some((e) => e.id === events[events.length - 1]!.id)).toBe(false);
 
     // Sitemaps exclude noise/thin genres & thin languages while emitting lastmod
     const buckets = await index.sitemapBuckets();
@@ -169,9 +205,9 @@ test("unfiltered genre listing and genre member queries use composite indexes wi
     ]);
     const db = new Database(path, { readonly: true });
     try {
-      const genresPlan = db.query<{ detail: string }, [number, number]>(
-        "EXPLAIN QUERY PLAN SELECT slug, name, count FROM genres ORDER BY count DESC, slug LIMIT ? OFFSET ?"
-      ).all(100, 0).map(row => row.detail);
+      const genresPlan = db.query<{ detail: string }, [number]>(
+        "EXPLAIN QUERY PLAN SELECT slug, name, count FROM genres WHERE count >= ? ORDER BY count DESC, slug"
+      ).all(5).map(row => row.detail);
       expect(genresPlan.some(detail => detail.includes("genres_count_slug"))).toBe(true);
       expect(genresPlan.some(detail => detail.includes("USE TEMP B-TREE FOR ORDER BY"))).toBe(false);
 
@@ -192,7 +228,7 @@ test("unfiltered genre listing and genre member queries use composite indexes wi
 test("genre listing and station membership preserve exact tie-breaking, pagination, filtering, and timestamp updates", async () => {
   const folder = mkdtempSync(join(tmpdir(), "wavefunc-index-order-"));
   const path = join(folder, "index.sqlite");
-  const index = openDirectoryIndex(path);
+  const index = openDirectoryIndex(path, { minSitemapGenreStations: 1 });
   const key = generateSecretKey();
   const makeStation = (d: string, createdAt: number, genres: string[]) => finalizeEvent({
     kind: 31237,

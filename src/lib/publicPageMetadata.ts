@@ -1,9 +1,9 @@
 import type { NostrEvent } from "applesauce-core/helpers/event";
 import { naddrEncode, npubEncode } from "nostr-tools/nip19";
 import { parseJsonContent } from "./nostr/domain/shared";
-import { parseStationEvent } from "./nostr/domain/station";
+import { parseStationEvent, type ParsedStation } from "./nostr/domain/station";
 import { parseFavoritesListEvent } from "./nostr/domain/favorites-list";
-import { genrePath, genresPath, isIndexableGenre, stationGenres, type GenreEntry } from "./genres";
+import { genrePath, genreSlug, genresPath, isIndexableGenre, isNoiseGenreLabel, stationGenres, type GenreEntry } from "./genres";
 import {
   countriesPath,
   countryDisplayName,
@@ -11,6 +11,7 @@ import {
   formatStationLocation,
   isIndexableCountry,
   isIndexableLanguage,
+  isNoiseLanguageLabel,
   languagePath,
   languagesPath,
   normalizeCountryCode,
@@ -19,6 +20,7 @@ import {
   type LanguageEntry,
 } from "./taxonomy";
 import type { StationTrackHistoryItem } from "./server/stationTrackHistory";
+import { version as APP_VERSION } from "../../package.json";
 
 const SITE = "https://wavefunc.live";
 const DEFAULT_IMAGE = SITE + "/images/og-image.png";
@@ -26,13 +28,19 @@ const DEFAULT_IMAGE_WIDTH = "1873";
 const DEFAULT_IMAGE_HEIGHT = "981";
 const GITHUB_REPO_URL = "https://github.com/zeSchlausKwab/wavefunc";
 const ZAPSTORE_URL = "https://zapstore.dev/apps/live.wavefunc.app";
-const APP_VERSION = "0.2.7";
 const HEX_PUBKEY_RE = /^[0-9a-f]{64}$/i;
 
 export type PublicPage =
   | { kind: "home"; stations?: NostrEvent[]; countries?: CountryEntry[]; languages?: LanguageEntry[] }
   | { kind: "apps" }
-  | { kind: "station"; event: NostrEvent; tracks?: StationTrackHistoryItem[]; relatedStations?: NostrEvent[] }
+  | {
+      kind: "station";
+      event: NostrEvent;
+      tracks?: StationTrackHistoryItem[];
+      relatedStations?: NostrEvent[];
+      genreCounts?: Record<string, number>;
+      languageCounts?: Record<string, number>;
+    }
   | { kind: "collection"; event: NostrEvent; stations: NostrEvent[] }
   | { kind: "genres"; genres: GenreEntry[]; page: number; query: string; total: number }
   | { kind: "genre"; genre: GenreEntry; page: number; events: NostrEvent[] }
@@ -122,18 +130,196 @@ function buildStationTitle(name: string, primaryGenre?: string, countryName?: st
   return single.length <= 78 ? single : name + suffix;
 }
 
+export interface StationStreamInfo {
+  url?: string;
+  codec?: string;
+  bitrateKbps?: number;
+  summary?: string;
+}
+
+function normalizeBitrateKbps(bitrate: unknown): number | undefined {
+  if (typeof bitrate !== "number" || !Number.isFinite(bitrate) || bitrate <= 0) return undefined;
+  const kbps = bitrate >= 4000 ? Math.round(bitrate / 1000) : Math.round(bitrate);
+  return kbps > 0 ? kbps : undefined;
+}
+
+function formatStreamCodec(stream: { format?: unknown; quality?: { codec?: unknown } } | undefined): string | undefined {
+  if (!stream) return undefined;
+  const rawCodec = text(stream.quality?.codec);
+  const rawFormat = text(stream.format);
+  const formatLower = rawFormat.toLowerCase();
+  const isHls = formatLower.includes("mpegurl") || formatLower === "hls";
+  if (rawCodec && rawCodec.toLowerCase() !== "unknown") {
+    const upper = rawCodec.toUpperCase();
+    return isHls && upper !== "HLS" ? `HLS (${upper})` : upper;
+  }
+  if (!rawFormat) return undefined;
+  if (isHls) return "HLS";
+  if (formatLower === "audio/mpeg" || formatLower === "audio/mp3") return "MP3";
+  if (formatLower === "audio/aacp") return "AAC+";
+  if (formatLower === "audio/aac" || formatLower === "audio/mp4") return "AAC";
+  if (formatLower === "audio/ogg" || formatLower === "application/ogg") return "OGG";
+  if (formatLower === "audio/opus") return "OPUS";
+  if (formatLower === "audio/flac") return "FLAC";
+  if (formatLower === "audio/wav" || formatLower === "audio/x-wav") return "WAV";
+  const subtype = rawFormat.split("/").pop()?.trim();
+  if (!subtype || subtype.toLowerCase() === "unknown" || subtype.toLowerCase() === "octet-stream") return undefined;
+  return subtype.toUpperCase();
+}
+
+export function primaryStationStreamInfo(streams: unknown): StationStreamInfo | undefined {
+  if (!Array.isArray(streams)) return undefined;
+  const playable = streams
+    .filter((s): s is { url?: unknown; format?: unknown; primary?: unknown; quality?: { bitrate?: unknown; codec?: unknown } } =>
+      Boolean(s && typeof s === "object"),
+    )
+    .map((stream) => {
+      const url = publicWebUrl(stream.url);
+      if (!url) return undefined;
+      const codec = formatStreamCodec(stream);
+      const bitrateKbps = normalizeBitrateKbps(stream.quality?.bitrate);
+      const summary = [codec, bitrateKbps ? `${bitrateKbps} kbps` : undefined].filter(Boolean).join(" · ") || undefined;
+      return { primary: Boolean(stream.primary), url, codec, bitrateKbps, summary };
+    })
+    .filter((s): s is NonNullable<typeof s> => Boolean(s));
+  if (!playable.length) return undefined;
+  const chosen =
+    playable.find((s) => s.primary) ??
+    [...playable].sort((a, b) => (b.bitrateKbps ?? 0) - (a.bitrateKbps ?? 0))[0]!;
+  const withMeta = chosen.summary ? chosen : playable.find((s) => s.summary) ?? chosen;
+  return {
+    url: chosen.url,
+    codec: withMeta.codec,
+    bitrateKbps: withMeta.bitrateKbps,
+    summary: withMeta.summary,
+  };
+}
+
+function normalizeComparableText(value: string): string {
+  return value.trim().replace(/\s+/gu, " ").toLowerCase().normalize("NFC");
+}
+
+function stripTrailingPunctuation(value: string): string {
+  return value.replace(/[\s.!?,;:\-–—]+$/u, "");
+}
+
+export function isThinStationDescription(
+  rawDescription: string,
+  name: string,
+  genres: string[] = [],
+): boolean {
+  const clean = rawDescription.trim().replace(/\s+/gu, " ");
+  if (!clean) return true;
+
+  const normalizedDesc = normalizeComparableText(clean);
+  const normalizedName = normalizeComparableText(name);
+  if (
+    normalizedName &&
+    (normalizedDesc === normalizedName ||
+      stripTrailingPunctuation(normalizedDesc) === stripTrailingPunctuation(normalizedName))
+  ) {
+    return true;
+  }
+
+  if (clean.length < 30) return true;
+
+  const words = clean.split(/\s+/u).filter(Boolean);
+  const hasCjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(clean);
+  if (!hasCjk && words.length < 4) return true;
+
+  if (genres.length > 0) {
+    const genreTokens = new Set<string>();
+    for (const genre of genres) {
+      const norm = normalizeComparableText(genre);
+      if (norm) genreTokens.add(norm);
+      const slug = genreSlug(genre);
+      if (slug) genreTokens.add(slug);
+    }
+    const segments = clean
+      .split(/[,;]+/u)
+      .map((segment) => segment.trim())
+      .filter(Boolean);
+    if (segments.length > 0) {
+      let matched = 0;
+      let allTagLike = true;
+      for (const segment of segments) {
+        const norm = normalizeComparableText(segment);
+        const slug = genreSlug(segment);
+        if (genreTokens.has(norm) || (slug && genreTokens.has(slug))) {
+          matched++;
+        } else {
+          const segWords = segment.split(/\s+/u).filter(Boolean);
+          if (segWords.length > 3 || /[.!?]/.test(segment)) {
+            allTagLike = false;
+          }
+        }
+      }
+      if (matched === segments.length) return true;
+      if (segments.length >= 2 && allTagLike && matched / segments.length >= 0.7) return true;
+    }
+  }
+
+  return false;
+}
+
+export function isStationGenreLinkIndexable(
+  genre: Pick<GenreEntry, "slug" | "name">,
+  genreCounts?: Record<string, number>,
+): boolean {
+  if (isNoiseGenreLabel(genre.name)) return false;
+  if (!genreCounts) return true;
+  const count = Object.hasOwn(genreCounts, genre.slug) ? genreCounts[genre.slug]! : 0;
+  return isIndexableGenre({ name: genre.name, count });
+}
+
+export function isStationLanguageLinkIndexable(
+  language: Pick<LanguageEntry, "slug" | "name">,
+  languageCounts?: Record<string, number>,
+): boolean {
+  if (isNoiseLanguageLabel(language.name)) return false;
+  if (!languageCounts) return true;
+  const count = Object.hasOwn(languageCounts, language.slug) ? languageCounts[language.slug]! : 0;
+  return isIndexableLanguage({ slug: language.slug, name: language.name, count });
+}
+
 function buildStationFallbackDescription(
   name: string,
   genres: string[],
   locationText: string,
   languages: string[],
+  streamInfo?: StationStreamInfo,
 ): string {
-  const parts: string[] = [];
-  if (genres.length) parts.push(genres.slice(0, 3).join(", "));
-  const detail = parts.length ? ` (${parts.join(" · ")})` : "";
+  const detail = genres.length ? ` (${genres.slice(0, 3).join(", ")})` : "";
   const origin = locationText ? ` from ${locationText}` : "";
   const lang = languages.length ? ` in ${languages.slice(0, 2).join(" & ")}` : "";
-  return `Listen to ${name}${detail} live internet radio${origin}${lang} on Nostr via WaveFunc Radio.`;
+  let streamPhrase = "";
+  if (streamInfo?.codec && streamInfo?.bitrateKbps) {
+    streamPhrase = ` — streaming ${streamInfo.codec} at ${streamInfo.bitrateKbps} kbps`;
+  } else if (streamInfo?.codec) {
+    streamPhrase = ` — streaming in ${streamInfo.codec}`;
+  } else if (streamInfo?.bitrateKbps) {
+    streamPhrase = ` — streaming at ${streamInfo.bitrateKbps} kbps`;
+  }
+  return `Listen to ${name}${detail} live internet radio${origin}${lang}${streamPhrase} on Nostr via WaveFunc Radio.`;
+}
+
+export function resolveStationDescription(station: Pick<ParsedStation, "name" | "description" | "genres" | "languages" | "location" | "countryCode" | "streams">): string {
+  const name = text(station.name) || "Radio station";
+  const genres = stationGenres(station.genres);
+  const meaningfulGenres = genres.filter((g) => !isNoiseGenreLabel(g.name));
+  const languages = stationLanguages(station.languages);
+  const locationText = formatStationLocation(station.location, station.countryCode);
+  const rawDescription = text(station.description);
+  if (!isThinStationDescription(rawDescription, name, station.genres)) {
+    return rawDescription;
+  }
+  return buildStationFallbackDescription(
+    name,
+    meaningfulGenres.map((g) => g.name),
+    locationText,
+    languages.map((l) => l.name),
+    primaryStationStreamInfo(station.streams),
+  );
 }
 
 export function describePublicPage(page: PublicPage): PublicPageMetadata {
@@ -231,22 +417,11 @@ export function describePublicPage(page: PublicPage): PublicPageMetadata {
       const station = parseStationEvent(page.event);
       const name = text(station.name) || "Radio station";
       const genres = stationGenres(station.genres);
-      const languages = stationLanguages(station.languages);
+      const meaningfulGenres = genres.filter((g) => !isNoiseGenreLabel(g.name));
       const code = normalizeCountryCode(station.countryCode);
       const countryName = code ? countryDisplayName(code) : "";
-      const locationText = formatStationLocation(station.location, station.countryCode);
-      const title = buildStationTitle(name, genres[0]?.name, countryName);
-      const rawDescription = text(station.description);
-      const isDuplicateName = rawDescription.toLowerCase() === name.toLowerCase();
-      const description =
-        rawDescription && !isDuplicateName
-          ? rawDescription
-          : buildStationFallbackDescription(
-              name,
-              genres.map((g) => g.name),
-              locationText,
-              languages.map((l) => l.name),
-            );
+      const title = buildStationTitle(name, meaningfulGenres[0]?.name, countryName);
+      const description = resolveStationDescription(station);
       return metadata(name, title, description, publicStationPath(page.event), publicWebUrl(station.thumbnail));
     }
     case "collection": {
@@ -368,6 +543,7 @@ export function getPublicStructuredData(page: PublicPage): Record<string, unknow
       const website = publicWebUrl(station.website);
       const image = publicWebUrl(station.thumbnail);
       const genres = stationGenres(station.genres);
+      const meaningfulGenres = genres.filter((g) => !isNoiseGenreLabel(g.name));
       const languages = stationLanguages(station.languages);
       const code = normalizeCountryCode(station.countryCode);
       const countryName = code ? countryDisplayName(code) : "";
@@ -379,16 +555,17 @@ export function getPublicStructuredData(page: PublicPage): Record<string, unknow
       };
       if (image) radioStation.image = image;
       if (website) radioStation.sameAs = website;
-      if (genres.length) radioStation.genre = genres.map((g) => g.name);
+      if (meaningfulGenres.length) radioStation.genre = meaningfulGenres.map((g) => g.name);
       if (languages.length) radioStation.inLanguage = languages.map((l) => l.name);
       if (countryName) radioStation.areaServed = { "@type": "Country", name: countryName };
 
       const crumbs: Array<{ name: string; url: string }> = [
         { name: "WaveFunc Radio", url: SITE + "/" },
       ];
-      if (genres[0]) {
+      const primaryBreadcrumbGenre = genres.find((g) => isStationGenreLinkIndexable(g, page.genreCounts));
+      if (primaryBreadcrumbGenre) {
         crumbs.push({ name: "Genres", url: SITE + "/browse/genres" });
-        crumbs.push({ name: genres[0].name, url: SITE + genrePath(genres[0].slug) });
+        crumbs.push({ name: primaryBreadcrumbGenre.name, url: SITE + genrePath(primaryBreadcrumbGenre.slug) });
       } else if (code && countryName) {
         crumbs.push({ name: "Countries", url: SITE + "/browse/countries" });
         crumbs.push({ name: countryName, url: SITE + countryPath(code) });
@@ -400,8 +577,9 @@ export function getPublicStructuredData(page: PublicPage): Record<string, unknow
         "@graph": [radioStation, breadcrumbList(crumbs)],
       };
     }
-    case "genres":
+    case "genres": {
       if (!meta.indexable || !meta.canonical) return undefined;
+      const indexableGenres = page.genres.filter((genre) => isIndexableGenre(genre));
       return {
         "@context": "https://schema.org",
         "@graph": [
@@ -413,7 +591,7 @@ export function getPublicStructuredData(page: PublicPage): Record<string, unknow
             mainEntity: {
               "@type": "ItemList",
               numberOfItems: page.total,
-              itemListElement: page.genres.slice(0, 20).map((genre, index) => ({
+              itemListElement: indexableGenres.slice(0, 20).map((genre, index) => ({
                 "@type": "ListItem",
                 position: index + 1,
                 name: genre.name,
@@ -427,6 +605,7 @@ export function getPublicStructuredData(page: PublicPage): Record<string, unknow
           ]),
         ],
       };
+    }
     case "genre":
       if (!meta.indexable || !meta.canonical) return undefined;
       return {
@@ -492,8 +671,9 @@ export function getPublicStructuredData(page: PublicPage): Record<string, unknow
           ]),
         ],
       };
-    case "languages":
+    case "languages": {
       if (!meta.indexable || !meta.canonical) return undefined;
+      const indexableLanguages = page.languages.filter((language) => isIndexableLanguage(language));
       return {
         "@context": "https://schema.org",
         "@graph": [
@@ -505,7 +685,7 @@ export function getPublicStructuredData(page: PublicPage): Record<string, unknow
             mainEntity: {
               "@type": "ItemList",
               numberOfItems: page.total,
-              itemListElement: page.languages.slice(0, 20).map((language, index) => ({
+              itemListElement: indexableLanguages.slice(0, 20).map((language, index) => ({
                 "@type": "ListItem",
                 position: index + 1,
                 name: language.name,
@@ -519,6 +699,7 @@ export function getPublicStructuredData(page: PublicPage): Record<string, unknow
           ]),
         ],
       };
+    }
     case "language":
       if (!meta.indexable || !meta.canonical) return undefined;
       return {

@@ -2,6 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { finalizeEvent, verifyEvent } from "nostr-tools/pure";
 import { naddrEncode, npubEncode } from "nostr-tools/nip19";
 import { genreSlug, genrePath, RECENT_STATION_LIMIT, GENRE_INDEX_PAGE_SIZE } from "../src/lib/genres";
+import { parseStationEvent } from "../src/lib/nostr/domain/station";
+import {
+  describePublicPage,
+  isThinStationDescription,
+  publicWebUrl,
+  resolveStationDescription,
+} from "../src/lib/publicPageMetadata";
+import { version as packageVersion } from "../package.json";
 import type { NostrEvent } from "applesauce-core/helpers/event";
 import { renderPublicPage, type PublicPage } from "../src/lib/server/publicPage";
 
@@ -118,7 +126,7 @@ describe("public HTML and share previews", () => {
     expect(home).toContain('type="application/ld+json" id="wavefunc-structured-data"');
     expect(home).toContain('"@type":"WebSite"');
     expect(home).toContain('"@type":"SoftwareApplication"');
-    expect(home).toContain('"softwareVersion":"0.2.7"');
+    expect(home).toContain(`"softwareVersion":"${packageVersion}"`);
     expect(home).toContain("https://github.com/zeSchlausKwab/wavefunc");
 
     const apps = renderPublicPage(shell, { kind: "apps" });
@@ -128,6 +136,7 @@ describe("public HTML and share previews", () => {
     expect(apps).toContain('href="https://github.com/zeSchlausKwab/wavefunc/releases/latest"');
     expect(apps).toContain('name="twitter:image" content="' + fallback + '"');
     expect(apps).toContain('"@type":"SoftwareApplication"');
+    expect(apps).toContain(`"softwareVersion":"${packageVersion}"`);
     expect(apps).toContain('"@type":"BreadcrumbList"');
   });
 
@@ -207,6 +216,238 @@ describe("public HTML and share previews", () => {
     }, secret);
     const html = renderPublicPage(shell, { kind: "station", event: thin });
     expect(html).toContain('name="description" content="Listen to Exclusively James Blunt (Pop) live internet radio from United Kingdom in English on Nostr via WaveFunc Radio."');
+  });
+
+  test("thin, tag-only, and short station descriptions are replaced with natural broadcast summaries and stream metadata", () => {
+    const brega = finalizeEvent({
+      kind: 31237,
+      created_at: 45,
+      tags: [
+        ["d", "som-brega"],
+        ["name", "Rádio Som Brega"],
+        ["countryCode", "BR"],
+        ["c", "brega", "genre"],
+        ["c", "musica brasileira", "genre"],
+        ["l", "pt"],
+      ],
+      content: JSON.stringify({
+        description: "brega,musica brasileira",
+        streams: [{
+          url: "https://stream.example/brega.mp3",
+          format: "audio/mpeg",
+          quality: { bitrate: 128000, codec: "mp3", sampleRate: 44100 },
+          primary: true,
+        }],
+      }),
+    }, secret);
+    const bregaHtml = renderPublicPage(shell, { kind: "station", event: brega });
+    const expectedBregaDesc =
+      "Listen to Rádio Som Brega (Brega, Musica brasileira) live internet radio from Brazil in Portuguese — streaming MP3 at 128 kbps on Nostr via WaveFunc Radio.";
+    expect(bregaHtml).toContain(`name="description" content="${expectedBregaDesc}"`);
+    expect(bregaHtml).toContain(`<p>${expectedBregaDesc}</p>`);
+    expect(bregaHtml).toContain("<dt>Stream</dt><dd>MP3 · 128 kbps</dd>");
+    expect(resolveStationDescription(parseStationEvent(brega))).toBe(expectedBregaDesc);
+
+    // 1-word genre tag description with bitrate === 0 still shows codec in summary and <dl>
+    const latin = finalizeEvent({
+      kind: 31237,
+      created_at: 46,
+      tags: [
+        ["d", "hi-online-latin"],
+        ["name", "Hi On Line Radio - Latin"],
+        ["countryCode", "NL"],
+        ["c", "latin", "genre"],
+      ],
+      content: JSON.stringify({
+        description: "latin",
+        streams: [{
+          url: "https://stream.example/latin.mp3",
+          format: "audio/mpeg",
+          quality: { bitrate: 0, codec: "mp3", sampleRate: 44100 },
+          primary: true,
+        }],
+      }),
+    }, secret);
+    const latinHtml = renderPublicPage(shell, { kind: "station", event: latin });
+    const expectedLatinDesc =
+      "Listen to Hi On Line Radio - Latin (Latin) live internet radio from Netherlands — streaming in MP3 on Nostr via WaveFunc Radio.";
+    expect(latinHtml).toContain(`name="description" content="${expectedLatinDesc}"`);
+    expect(latinHtml).toContain(`<p>${expectedLatinDesc}</p>`);
+    expect(latinHtml).toContain("<dt>Stream</dt><dd>MP3</dd>");
+    expect(latinHtml).not.toContain("0 kbps");
+
+    // Long (>30 chars, >=4 words) comma- and semicolon-separated genre tag dumps + literal "null" thumbnail
+    const almanaque = finalizeEvent({
+      kind: 31237,
+      created_at: 47,
+      tags: [
+        ["d", "almanaque"],
+        ["name", "Rádio Almanaque"],
+        ["thumbnail", "null"],
+        ["countryCode", "BR"],
+        ["c", "contemporâneo", "genre"],
+        ["c", "adulto contemporaneo", "genre"],
+        ["c", "mpb", "genre"],
+        ["c", "flashback", "genre"],
+        ["c", "pop rock", "genre"],
+      ],
+      content: JSON.stringify({
+        description: "contemporâneo, adulto contemporaneo, mpb, flashback, pop rock",
+        streams: [{
+          url: "https://stream.example/almanaque.m3u8",
+          format: "application/x-mpegURL",
+          quality: { bitrate: 64, codec: "aac", sampleRate: 44100 },
+          primary: true,
+        }],
+      }),
+    }, secret);
+    const almanaqueHtml = renderPublicPage(shell, { kind: "station", event: almanaque });
+    expect(almanaqueHtml).toContain("Listen to Rádio Almanaque (Contemporâneo, Adulto contemporaneo, Mpb) live internet radio from Brazil — streaming HLS (AAC) at 64 kbps on Nostr via WaveFunc Radio.");
+    expect(almanaqueHtml).toContain("<dt>Stream</dt><dd>HLS (AAC) · 64 kbps</dd>");
+    expect(almanaqueHtml).toContain('property="og:image" content="' + fallback + '"');
+    expect(publicWebUrl("null")).toBeUndefined();
+
+    // Unit checks on thin-description classifier edge cases
+    expect(isThinStationDescription("", "Any Radio", [])).toBe(true);
+    expect(isThinStationDescription("Short radio tag", "Any Radio", [])).toBe(true);
+    expect(isThinStationDescription("Long Station Name Repeating Exact Words Here", "Long Station Name Repeating Exact Words Here", [])).toBe(true);
+    expect(isThinStationDescription("rock; alternative; indie rock; post-punk; classic rock", "Indie FM", ["rock", "alternative", "indie rock", "post-punk", "classic rock"])).toBe(true);
+    expect(isThinStationDescription("24/7 independent community radio broadcasting jazz and soul from Portland.", "KMHD", ["jazz", "soul"])).toBe(false);
+
+    // Bare station with no genres, country, languages, or stream codec omits empty <dl></dl>
+    const bare = finalizeEvent({
+      kind: 31237,
+      created_at: 48,
+      tags: [["d", "bare"], ["name", "Bare Signal Radio"]],
+      content: JSON.stringify({ description: "Bare Signal Radio", streams: [{ url: "https://stream.example/bare" }] }),
+    }, secret);
+    const bareHtml = renderPublicPage(shell, { kind: "station", event: bare });
+    expect(bareHtml).not.toContain("<dl></dl>");
+    expect(bareHtml).toContain("Listen to Bare Signal Radio live internet radio on Nostr via WaveFunc Radio.");
+  });
+
+  test("non-indexable genre and language links emit rel=nofollow and stay out of JSON-LD breadcrumbs and lists", () => {
+    const mixed = finalizeEvent({
+      kind: 31237,
+      created_at: 49,
+      tags: [
+        ["d", "mixed-tags"],
+        ["name", "Mixed Tag FM"],
+        ["countryCode", "DE"],
+        ["c", "laut.fm", "genre"],
+        ["c", "brega", "genre"],
+        ["c", "rock", "genre"],
+        ["l", "en"],
+        ["l", "ja"],
+      ],
+      content: JSON.stringify({
+        description: "Independent music broadcast from Berlin featuring rock and underground sessions.",
+        streams: [{ url: "https://stream.example/mixed", format: "audio/ogg", quality: { codec: "unknown", bitrate: 192000, sampleRate: 44100 } }],
+      }),
+    }, secret);
+    const html = renderPublicPage(shell, {
+      kind: "station",
+      event: mixed,
+      genreCounts: { "laut~2efm": 120, brega: 2, rock: 500 },
+      languageCounts: { en: 200, ja: 1 },
+    });
+    expect(html).toContain('<a href="/genre/laut~2efm" rel="nofollow">Laut.fm</a>');
+    expect(html).toContain('<a href="/genre/brega" rel="nofollow">Brega</a>');
+    expect(html).toContain('<a href="/genre/rock">Rock</a>');
+    expect(html).toContain('<a href="/language/en">English</a>');
+    expect(html).toContain('<a href="/language/ja" rel="nofollow">Japanese</a>');
+    expect(html).toContain("<dt>Stream</dt><dd>OGG · 192 kbps</dd>");
+    // BreadcrumbList skips noise (laut.fm) and thin (brega) genres, picking indexable Rock
+    expect(html).toContain('"item":"https://wavefunc.live/genre/rock"');
+    expect(html).not.toContain('"item":"https://wavefunc.live/genre/laut~2efm"');
+    expect(html).not.toContain('"item":"https://wavefunc.live/genre/brega"');
+    // Bootstrap payload preserves counts for client hydration
+    const dataMatch = html.match(/<script type="application\/json" id="wavefunc-public-data" data-kind="station">([^<]*)<\/script>/);
+    const parsedBootstrap = JSON.parse(dataMatch![1]!) as { genreCounts?: Record<string, number>; languageCounts?: Record<string, number> };
+    expect(parsedBootstrap.genreCounts).toEqual({ "laut~2efm": 120, brega: 2, rock: 500 });
+    expect(parsedBootstrap.languageCounts).toEqual({ en: 200, ja: 1 });
+
+    // When all genres are non-indexable, BreadcrumbList falls back to Country
+    const onlyThinGenres = renderPublicPage(shell, {
+      kind: "station",
+      event: mixed,
+      genreCounts: { "laut~2efm": 120, brega: 2, rock: 1 },
+    });
+    expect(onlyThinGenres).toContain('<a href="/genre/rock" rel="nofollow">Rock</a>');
+    expect(onlyThinGenres).toContain('"item":"https://wavefunc.live/country/de"');
+    expect(onlyThinGenres).not.toContain('"item":"https://wavefunc.live/genre/rock"');
+
+    // Even without genreCounts (e.g. cold directory), noise labels still get rel="nofollow"
+    const noCounts = renderPublicPage(shell, { kind: "station", event: mixed });
+    expect(noCounts).toContain('<a href="/genre/laut~2efm" rel="nofollow">Laut.fm</a>');
+    expect(noCounts).toContain('<a href="/genre/rock">Rock</a>');
+
+    // /browse/genres and /browse/languages add rel="nofollow" on non-indexable items and omit them from ItemList JSON-LD
+    const browseGenres = renderPublicPage(shell, {
+      kind: "genres",
+      genres: [
+        { slug: "rock", name: "Rock", count: 500 },
+        { slug: "obscure", name: "Obscure", count: 2 },
+        { slug: "100~2e1-fm", name: "100.1 FM", count: 42 },
+      ],
+      page: 1,
+      query: "",
+      total: 3,
+    });
+    expect(browseGenres).toContain('<a href="/genre/rock">Rock</a>');
+    expect(browseGenres).toContain('<a href="/genre/obscure" rel="nofollow">Obscure</a>');
+    expect(browseGenres).toContain('<a href="/genre/100~2e1-fm" rel="nofollow">100.1 FM</a>');
+    expect(browseGenres).toContain('"url":"https://wavefunc.live/genre/rock"');
+    expect(browseGenres).not.toContain('"url":"https://wavefunc.live/genre/obscure"');
+    expect(browseGenres).not.toContain('"url":"https://wavefunc.live/genre/100~2e1-fm"');
+
+    const browseLanguages = renderPublicPage(shell, {
+      kind: "languages",
+      languages: [
+        { slug: "en", name: "English", count: 100 },
+        { slug: "ja", name: "Japanese", count: 1 },
+      ],
+      page: 1,
+      query: "",
+      total: 2,
+    });
+    expect(browseLanguages).toContain('<a href="/language/en">English</a>');
+    expect(browseLanguages).toContain('<a href="/language/ja" rel="nofollow">Japanese</a>');
+    expect(browseLanguages).toContain('"url":"https://wavefunc.live/language/en"');
+    expect(browseLanguages).not.toContain('"url":"https://wavefunc.live/language/ja"');
+  });
+
+  test("PUBLIC_SITEMAP_MIN_GENRE_STATIONS keeps page indexability in sync with sitemap thresholds", () => {
+    const previous = process.env.PUBLIC_SITEMAP_MIN_GENRE_STATIONS;
+    process.env.PUBLIC_SITEMAP_MIN_GENRE_STATIONS = "1";
+    try {
+      const singleGenre = describePublicPage({
+        kind: "genre",
+        genre: { slug: "brega", name: "Brega", count: 1 },
+        page: 1,
+        events: [station],
+      });
+      expect(singleGenre.indexable).toBe(true);
+
+      const noiseGenre = describePublicPage({
+        kind: "genre",
+        genre: { slug: "100~2e1-fm", name: "100.1 FM", count: 42 },
+        page: 1,
+        events: [station],
+      });
+      expect(noiseGenre.indexable).toBe(false);
+
+      const singleLang = describePublicPage({
+        kind: "language",
+        language: { slug: "ja", name: "Japanese", count: 1 },
+        page: 1,
+        events: [station],
+      });
+      expect(singleLang.indexable).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.PUBLIC_SITEMAP_MIN_GENRE_STATIONS;
+      else process.env.PUBLIC_SITEMAP_MIN_GENRE_STATIONS = previous;
+    }
   });
 
   test("missing or unavailable pages keep their own state and cannot inherit the homepage canonical", () => {

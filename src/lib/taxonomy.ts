@@ -143,9 +143,18 @@ export function languageDisplayName(label: string): string {
   return genreDisplayName(clean);
 }
 
+export function resolveMinLanguageStations(override?: number): number {
+  if (override !== undefined) return override;
+  if (typeof process !== "undefined" && process.env) {
+    const envMin = Number.parseInt(process.env.PUBLIC_SITEMAP_MIN_GENRE_STATIONS ?? "", 10);
+    if (Number.isFinite(envMin) && envMin >= 1) return Math.min(envMin, SITEMAP_MIN_LANGUAGE_STATIONS);
+  }
+  return SITEMAP_MIN_LANGUAGE_STATIONS;
+}
+
 export function isIndexableLanguage(
   entry: Pick<LanguageEntry, "name" | "slug" | "count">,
-  minStations = SITEMAP_MIN_LANGUAGE_STATIONS,
+  minStations = resolveMinLanguageStations(),
 ): boolean {
   return Boolean(entry.slug) && entry.count >= minStations && !isNoiseLanguageLabel(entry.name);
 }

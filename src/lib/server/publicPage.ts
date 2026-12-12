@@ -1,5 +1,5 @@
 import type { NostrEvent } from "applesauce-core/helpers/event";
-import { GENRE_INDEX_PAGE_SIZE, POPULAR_HOME_GENRES, RECENT_STATION_LIMIT, genrePath, genresPath, stationGenres } from "../genres";
+import { GENRE_INDEX_PAGE_SIZE, POPULAR_HOME_GENRES, RECENT_STATION_LIMIT, genrePath, genresPath, isIndexableGenre, stationGenres } from "../genres";
 import {
   POPULAR_HOME_COUNTRIES,
   POPULAR_HOME_LANGUAGES,
@@ -8,6 +8,7 @@ import {
   countryDisplayName,
   countryPath,
   formatStationLocation,
+  isIndexableLanguage,
   languagePath,
   languagesPath,
   normalizeCountryCode,
@@ -18,6 +19,9 @@ import {
   describePublicPage,
   getPublicMetaTags,
   getPublicStructuredData,
+  isStationGenreLinkIndexable,
+  isStationLanguageLinkIndexable,
+  primaryStationStreamInfo,
   publicProfilePath,
   publicStationPath,
   publicWebUrl,
@@ -33,22 +37,24 @@ function stationDetails(
   event: NostrEvent,
   tracks?: StationTrackHistoryItem[],
   relatedStations?: NostrEvent[],
+  genreCounts?: Record<string, number>,
+  languageCounts?: Record<string, number>,
 ): string {
   const station = parseStationEvent(event);
   const code = normalizeCountryCode(station.countryCode);
   const countryName = code ? countryDisplayName(code) : "";
   const locationText = formatStationLocation(station.location, station.countryCode);
-  const genres = stationGenres(station.genres).map(
-    (genre) => `<a href="${escape(genrePath(genre.slug))}">${escape(genre.name)}</a>`,
-  );
-  const languages = stationLanguages(station.languages).map(
-    (language) => `<a href="${escape(languagePath(language.slug))}">${escape(language.name)}</a>`,
-  );
+  const genres = stationGenres(station.genres).map((genre) => {
+    const rel = isStationGenreLinkIndexable(genre, genreCounts) ? "" : ' rel="nofollow"';
+    return `<a href="${escape(genrePath(genre.slug))}"${rel}>${escape(genre.name)}</a>`;
+  });
+  const languages = stationLanguages(station.languages).map((language) => {
+    const rel = isStationLanguageLinkIndexable(language, languageCounts) ? "" : ' rel="nofollow"';
+    return `<a href="${escape(languagePath(language.slug))}"${rel}>${escape(language.name)}</a>`;
+  });
   const website = publicWebUrl(station.website);
-  const streams = Array.isArray(station.streams) ? station.streams : [];
-  const stream =
-    publicWebUrl(streams.find((s) => s?.primary)?.url) ??
-    streams.map((s) => publicWebUrl(s?.url)).find(Boolean);
+  const streamInfo = primaryStationStreamInfo(station.streams);
+  const stream = streamInfo?.url;
 
   const dlRows: string[] = [];
   if (genres.length) dlRows.push(`<dt>Genres</dt><dd>${genres.join(", ")}</dd>`);
@@ -62,6 +68,9 @@ function stationDetails(
     dlRows.push(`<dt>Languages</dt><dd>${languages.join(", ")}</dd>`);
   } else if (station.languages.length) {
     dlRows.push(`<dt>Languages</dt><dd>${escape(station.languages.join(", "))}</dd>`);
+  }
+  if (streamInfo?.summary) {
+    dlRows.push(`<dt>Stream</dt><dd>${escape(streamInfo.summary)}</dd>`);
   }
 
   const tracksHtml = tracks?.length
@@ -84,7 +93,7 @@ function stationDetails(
         .join("")}</ul></section>`
     : "";
 
-  return `<dl>${dlRows.join("")}</dl>
+  return `${dlRows.length ? `<dl>${dlRows.join("")}</dl>` : ""}
     ${stream ? `<p><a href="${escape(stream)}">Listen live</a></p>` : ""}
     ${website ? `<p><a href="${escape(website)}" rel="ugc">Station website</a></p>` : ""}
     ${tracksHtml}
@@ -115,7 +124,7 @@ function stationListHtml(events: NostrEvent[]): string {
 function pageDetails(page: PublicPage): string {
   switch (page.kind) {
     case "station":
-      return stationDetails(page.event, page.tracks, page.relatedStations);
+      return stationDetails(page.event, page.tracks, page.relatedStations, page.genreCounts, page.languageCounts);
     case "collection": {
       const { pubkey } = page.event;
       const links = page.stations
@@ -125,7 +134,10 @@ function pageDetails(page: PublicPage): string {
     }
     case "genres": {
       const links = page.genres
-        .map((genre) => `<li><a href="${escape(genrePath(genre.slug))}">${escape(genre.name)}</a> (${genre.count})</li>`)
+        .map((genre) => {
+          const rel = isIndexableGenre(genre) ? "" : ' rel="nofollow"';
+          return `<li><a href="${escape(genrePath(genre.slug))}"${rel}>${escape(genre.name)}</a> (${genre.count})</li>`;
+        })
         .join("");
       const nav = pagination(page.page, Math.ceil(page.total / GENRE_INDEX_PAGE_SIZE), "Genre pages", (n) => genresPath(n, page.query));
       return `<form action="/browse/genres" method="get"><input type="search" name="q" aria-label="Search genres" value="${escape(page.query)}"><button>Search</button></form>
@@ -151,7 +163,10 @@ function pageDetails(page: PublicPage): string {
     }
     case "languages": {
       const links = page.languages
-        .map((language) => `<li><a href="${escape(languagePath(language.slug))}">${escape(language.name)}</a> (${language.count})</li>`)
+        .map((language) => {
+          const rel = isIndexableLanguage(language) ? "" : ' rel="nofollow"';
+          return `<li><a href="${escape(languagePath(language.slug))}"${rel}>${escape(language.name)}</a> (${language.count})</li>`;
+        })
         .join("");
       const nav = pagination(page.page, Math.ceil(page.total / TAXONOMY_INDEX_PAGE_SIZE), "Language pages", (n) => languagesPath(n, page.query));
       return `<form action="/browse/languages" method="get"><input type="search" name="q" aria-label="Search languages" value="${escape(page.query)}"><button>Search</button></form>
@@ -225,7 +240,13 @@ function eventData(page: PublicPage): string {
     page.kind === "languages" ||
     page.kind === "language"
       ? page
-      : { events: pageEvents(page) };
+      : page.kind === "station"
+        ? {
+            events: pageEvents(page),
+            ...(page.genreCounts ? { genreCounts: page.genreCounts } : {}),
+            ...(page.languageCounts ? { languageCounts: page.languageCounts } : {}),
+          }
+        : { events: pageEvents(page) };
   return `<script type="application/json" id="wavefunc-public-data" data-kind="${page.kind}">${serializeJsonForHtml(data)}</script>`;
 }
 

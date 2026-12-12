@@ -206,6 +206,8 @@ export function createPublicCatalog(options: Options = {}) {
     relatedStations: directory.relatedStations,
     topCountries: directory.topCountries,
     topLanguages: directory.topLanguages,
+    genreCounts: directory.genreCounts,
+    languageCounts: directory.languageCounts,
     sitemapBuckets: directory.sitemapBuckets,
     sitemapPaths: directory.sitemapPaths,
     directoryCompleted: directory.completed,

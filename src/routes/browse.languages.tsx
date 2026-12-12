@@ -2,7 +2,7 @@ import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 import { normalizeGenreQuery, parseGenrePage } from "../lib/genres";
-import { languagesPath, TAXONOMY_INDEX_PAGE_SIZE } from "../lib/taxonomy";
+import { isIndexableLanguage, languagesPath, TAXONOMY_INDEX_PAGE_SIZE } from "../lib/taxonomy";
 import { loadDirectory } from "../lib/publicDirectory";
 
 export const Route = createFileRoute("/browse/languages")({
@@ -95,6 +95,7 @@ function BrowseLanguages() {
               <Link
                 to="/language/$slug"
                 params={{ slug: language.slug }}
+                rel={isIndexableLanguage(language) ? undefined : "nofollow"}
                 className="flex h-full min-h-12 items-baseline justify-between gap-2 border-2 border-on-background bg-surface-container-low px-3 py-2 hover:bg-secondary-fixed-dim focus-visible:underline"
               >
                 <span className="min-w-0 break-words font-black">{language.name}</span>

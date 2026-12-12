@@ -2,7 +2,7 @@ import { createFileRoute, Link, useNavigate, useRouter } from "@tanstack/react-r
 import { useEffect, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 import { useStationCount, useStationsObserver } from "../lib/nostr/hooks/useStations";
-import { GENRE_INDEX_PAGE_SIZE, genresPath, normalizeGenreQuery, parseGenrePage } from "../lib/genres";
+import { GENRE_INDEX_PAGE_SIZE, genresPath, isIndexableGenre, normalizeGenreQuery, parseGenrePage } from "../lib/genres";
 import { countryDisplayName, languageDisplayName, languageSlug, normalizeCountryCode } from "../lib/taxonomy";
 import { loadDirectory } from "../lib/publicDirectory";
 import { useFilterStore } from "../stores/filterStore";
@@ -86,6 +86,7 @@ function GenreIndex() {
     {genres.length ? <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {genres.map(genre => <li key={genre.slug}>
           <Link to="/genre/$slug" params={{ slug: genre.slug }}
+            rel={isIndexableGenre(genre) ? undefined : "nofollow"}
             className="flex h-full min-h-12 items-baseline justify-between gap-2 border-2 border-on-background bg-surface-container-low px-3 py-2 hover:bg-secondary-fixed-dim focus-visible:underline">
             <span className="min-w-0 break-words font-black">{genre.name}</span>
             <span className="shrink-0 text-xs font-bold">{genre.count.toLocaleString()} {genre.count === 1 ? "station" : "stations"}</span>

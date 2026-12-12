@@ -104,8 +104,12 @@ describe("public station catalog", () => {
     const directoryDatabasePath = join(dir, "index.sqlite");
     const c = catalog(relay, { directoryDatabasePath });
     expect(await c.genres(1, "")).toEqual({ status: "unavailable" });
+    expect(c.genreCounts(["jazz", "rock"])).toBeUndefined();
     await importStations(directoryDatabasePath, [first, jazz]);
-    expect(await c.genres(1, "")).toMatchObject({ status: "found", value: {genres:[{slug:"jazz",count:1},{slug:"rock",count:1}],total:2} });
+    // Thin (<5 station) genres are omitted from unfiltered browse, but remain searchable and directly resolvable.
+    expect(await c.genres(1, "")).toMatchObject({ status: "found", value: { genres: [], total: 0 } });
+    expect(await c.genres(1, "j")).toMatchObject({ status: "found", value: { genres: [{ slug: "jazz", count: 1 }], total: 1 } });
+    expect(c.genreCounts(["jazz", "rock", "blues"])).toEqual({ jazz: 1, rock: 1, blues: 0 });
     expect(await c.genre("jazz", 1)).toMatchObject({ status: "found", value: { events: [signed(jazz)] } });
     expect(await c.genre("blues", 1)).toEqual({ status: "missing" });
     expect(await c.station(jazzAddress)).toEqual({ status: "found", value: signed(jazz) });

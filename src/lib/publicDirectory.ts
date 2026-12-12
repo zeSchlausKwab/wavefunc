@@ -29,13 +29,22 @@ export function readInitialDirectory() {
       page?: number;
       query?: string;
       total?: number;
+      genreCounts?: Record<string, number>;
+      languageCounts?: Record<string, number>;
     };
     const events = data.events ?? [];
     const path = location.pathname.replace(/\/+$/, "") || "/";
     const kind = element.dataset.kind;
     seed(events);
     let page: PublicPage;
-    if (kind === "station" && events[0]?.kind === 31237) page = { kind, event: events[0] };
+    if (kind === "station" && events[0]?.kind === 31237) {
+      page = {
+        kind,
+        event: events[0],
+        ...(data.genreCounts ? { genreCounts: data.genreCounts } : {}),
+        ...(data.languageCounts ? { languageCounts: data.languageCounts } : {}),
+      };
+    }
     else if (kind === "collection" && events[0] && isFavoritesListEvent(events[0])) page = { kind, event: events[0], stations: events.slice(1) };
     else if (kind === "profile" && events[0]?.kind === 0) page = { kind, pubkey: events[0].pubkey, event: events[0] };
     else if (kind === "genres" && data.genres && data.page && data.query !== undefined && data.total !== undefined)

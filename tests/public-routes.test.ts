@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { finalizeEvent } from "nostr-tools/pure";
 import { servePublicRoute } from "../src/lib/server/publicRoutes";
 
 const unavailable = async () => ({ status: "unavailable" } as const);
@@ -83,5 +84,49 @@ describe("public directory HTTP responses", () => {
     const upperCountry = await servePublicRoute(new Request("http://localhost/country/US"), genreCatalog, shell);
     expect(upperCountry?.status).toBe(308);
     expect(upperCountry?.headers.get("location")).toBe("/country/us");
+  });
+
+  test("station routes wire directory genre and language counts into SSR HTML and JSON API", async () => {
+    const secret = new Uint8Array(32).fill(7);
+    const stationEvent = finalizeEvent({
+      kind: 31237,
+      created_at: 100,
+      tags: [
+        ["d", "wired-station"],
+        ["name", "Wired Radio"],
+        ["countryCode", "BR"],
+        ["c", "brega", "genre"],
+        ["c", "rock", "genre"],
+        ["l", "pt"],
+        ["l", "ja"],
+      ],
+      content: JSON.stringify({
+        description: "brega,rock",
+        streams: [{ url: "https://stream.example/wired.mp3", format: "audio/mpeg", quality: { bitrate: 128000, codec: "mp3", sampleRate: 44100 }, primary: true }],
+      }),
+    }, secret);
+    const stationCatalog = {
+      ...catalog,
+      station: async () => ({ status: "found" as const, value: stationEvent }),
+      genreCounts: () => ({ brega: 1, rock: 500 }),
+      languageCounts: () => ({ pt: 80, ja: 1 }),
+      relatedStations: () => [],
+    };
+
+    const htmlRes = await servePublicRoute(new Request("http://localhost/station/example"), stationCatalog, shell);
+    expect(htmlRes?.status).toBe(200);
+    const html = await htmlRes!.text();
+    expect(html).toContain('<a href="/genre/brega" rel="nofollow">Brega</a>');
+    expect(html).toContain('<a href="/genre/rock">Rock</a>');
+    expect(html).toContain('<a href="/language/pt">Portuguese</a>');
+    expect(html).toContain('<a href="/language/ja" rel="nofollow">Japanese</a>');
+    expect(html).toContain("<dt>Stream</dt><dd>MP3 · 128 kbps</dd>");
+
+    const apiRes = await servePublicRoute(new Request("http://localhost/api/directory/station/example"), stationCatalog, shell);
+    expect(apiRes?.status).toBe(200);
+    const payload = await apiRes!.json() as { kind: string; genreCounts?: Record<string, number>; languageCounts?: Record<string, number> };
+    expect(payload.kind).toBe("station");
+    expect(payload.genreCounts).toEqual({ brega: 1, rock: 500 });
+    expect(payload.languageCounts).toEqual({ pt: 80, ja: 1 });
   });
 });

@@ -3,14 +3,14 @@ import type { PublicCatalog } from "./publicCatalog";
 import { publicStationPointer, type PublicPage } from "../publicPageMetadata";
 import { renderPublicPage } from "./publicPage";
 import { genrePath, normalizeGenreQuery, parseGenrePage, stationGenres } from "../genres";
-import { countryPath, languagePath, normalizeCountryCode } from "../taxonomy";
+import { countryPath, languagePath, normalizeCountryCode, stationLanguages } from "../taxonomy";
 import { parseStationEvent } from "../nostr/domain/station";
 import { readRecentStationTracks } from "./stationTrackHistory";
 import { serveSitemap } from "./sitemaps";
 import { serveIndexNowKey } from "./indexNow";
 
 type RouteCatalog = Pick<PublicCatalog, "station" | "profile" | "collection" | "genre" | "genres" | "sitemapBuckets" | "sitemapPaths"> &
-  Partial<Pick<PublicCatalog, "country" | "countries" | "language" | "languages" | "recentStations" | "relatedStations" | "topCountries" | "topLanguages">>;
+  Partial<Pick<PublicCatalog, "country" | "countries" | "language" | "languages" | "recentStations" | "relatedStations" | "topCountries" | "topLanguages" | "genreCounts" | "languageCounts">>;
 
 const apiPrefix = "/api/directory";
 
@@ -105,16 +105,20 @@ async function lookup(path: string, search: URLSearchParams, catalog: RouteCatal
   if (result.status === "found") {
     if (!isStation) return { kind: "profile", pubkey: result.value.pubkey, event: result.value };
     const event = result.value;
-    if (!includeHtmlExtras) return { kind: "station", event };
     const parsed = parseStationEvent(event);
+    const parsedGenreSlugs = stationGenres(parsed.genres).map((g) => g.slug);
+    const parsedLanguageSlugs = stationLanguages(parsed.languages).map((l) => l.slug);
+    const genreCounts = catalog.genreCounts?.(parsedGenreSlugs);
+    const languageCounts = catalog.languageCounts?.(parsedLanguageSlugs);
+    if (!includeHtmlExtras) return { kind: "station", event, genreCounts, languageCounts };
     const tracks = parsed.address ? readRecentStationTracks(parsed.address, { limit: 8 }) : [];
     const relatedStations = catalog.relatedStations?.(
       publicStationPointer(event),
-      stationGenres(parsed.genres).map((g) => g.slug),
+      parsedGenreSlugs,
       parsed.countryCode,
       8,
     ) ?? [];
-    return { kind: "station", event, tracks, relatedStations };
+    return { kind: "station", event, tracks, relatedStations, genreCounts, languageCounts };
   }
   return { kind: result.status === "missing" ? "not-found" : "unavailable", path };
 }

@@ -2,10 +2,9 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { validateEvent, type NostrEvent } from "nostr-tools/pure";
-import { GENRE_INDEX_PAGE_SIZE, RECENT_STATION_LIMIT, SITEMAP_MIN_GENRE_STATIONS, genreDisplayName, genrePath, genreSlug, isIndexableGenre, type GenreEntry } from "../genres";
+import { GENRE_INDEX_PAGE_SIZE, RECENT_STATION_LIMIT, genreDisplayName, genrePath, genreSlug, isIndexableGenre, resolveMinGenreStations, type GenreEntry } from "../genres";
 import {
   SITEMAP_MIN_COUNTRY_STATIONS,
-  SITEMAP_MIN_LANGUAGE_STATIONS,
   TAXONOMY_INDEX_PAGE_SIZE,
   countryDisplayName,
   countryPath,
@@ -16,6 +15,7 @@ import {
   languagePath,
   languageSlug,
   normalizeCountryCode,
+  resolveMinLanguageStations,
   type CountryEntry,
   type LanguageEntry,
 } from "../taxonomy";
@@ -192,21 +192,17 @@ export function openDirectoryIndex(
   } = {},
 ) {
   const db = connect(path);
-  const envMin = Number.parseInt(process.env.PUBLIC_SITEMAP_MIN_GENRE_STATIONS ?? "", 10);
-  const minSitemapGenreStations = options.minSitemapGenreStations ??
-    (Number.isFinite(envMin) && envMin >= 1 ? envMin : SITEMAP_MIN_GENRE_STATIONS);
+  const minSitemapGenreStations = resolveMinGenreStations(options.minSitemapGenreStations);
   const minSitemapCountryStations = options.minSitemapCountryStations ?? SITEMAP_MIN_COUNTRY_STATIONS;
-  const minSitemapLanguageStations = options.minSitemapLanguageStations ??
-    (Number.isFinite(envMin) && envMin >= 1 ? Math.min(envMin, SITEMAP_MIN_LANGUAGE_STATIONS) : SITEMAP_MIN_LANGUAGE_STATIONS);
+  const minSitemapLanguageStations = resolveMinLanguageStations(options.minSitemapLanguageStations);
 
   const timestamp = db.query<{ completed: number }, []>("SELECT completed FROM snapshot WHERE id = 1");
   const schemaVersion = db.query<{ user_version: number }, []>("PRAGMA user_version");
   const completed = () => timestamp.get()?.completed ?? 0;
   const needsUpgrade = () => (schemaVersion.get()?.user_version ?? 0) < DIRECTORY_SCHEMA_VERSION;
 
-  const allGenreCount = db.query<{ total: number }, []>("SELECT count(*) AS total FROM genres");
-  const allListedGenres = db.query<GenreEntry, [number, number]>(`
-    SELECT slug, name, count FROM genres ORDER BY count DESC, slug LIMIT ? OFFSET ?
+  const indexableGenreCandidates = db.query<GenreEntry, [number]>(`
+    SELECT slug, name, count FROM genres WHERE count >= ? ORDER BY count DESC, slug
   `);
   const genreCount = db.query<{ total: number }, [string]>("SELECT count(*) AS total FROM genres WHERE instr(search_text, ?) > 0");
   const listedGenres = db.query<GenreEntry, [string, number, number]>(`
@@ -228,6 +224,9 @@ export function openDirectoryIndex(
     ORDER BY s.created DESC, s.address LIMIT ? OFFSET ?
   `);
 
+  const indexableLanguageCandidates = db.query<LanguageEntry, [number]>(`
+    SELECT slug, name, count FROM languages WHERE count >= ? ORDER BY count DESC, slug
+  `);
   const languageCount = db.query<{ total: number }, [string]>("SELECT count(*) AS total FROM languages WHERE instr(search_text, ?) > 0");
   const listedLanguages = db.query<LanguageEntry, [string, number, number]>(`
     SELECT slug, name, count FROM languages WHERE instr(search_text, ?) > 0 ORDER BY count DESC, slug LIMIT ? OFFSET ?
@@ -241,6 +240,9 @@ export function openDirectoryIndex(
   const oneStation = db.query<{ json: string }, [string]>("SELECT json FROM stations WHERE address = ?");
   const alias = db.query<{ address: string }, [string]>("SELECT address FROM aliases WHERE id = ?");
   const recentStationRows = db.query<{ json: string }, [number]>("SELECT json FROM stations ORDER BY created DESC, address LIMIT ?");
+  const fallbackRelatedStations = db.query<{ address: string; json: string }, [string, number]>(`
+    SELECT address, json FROM stations WHERE address <> ? ORDER BY created DESC, address LIMIT ?
+  `);
   const relatedByGenre = db.query<{ address: string; json: string }, [string, string, number]>(`
     SELECT s.address, s.json FROM membership m JOIN stations s ON s.address = m.address
     WHERE m.slug = ? AND s.address <> ?
@@ -300,7 +302,29 @@ export function openDirectoryIndex(
     },
     topLanguages(limit = 12): LanguageEntry[] {
       if (!completed()) return [];
-      return listedLanguages.all("", Math.max(1, Math.min(limit, 50)), 0);
+      const capped = Math.max(1, Math.min(limit, 50));
+      return indexableLanguageCandidates
+        .all(minSitemapLanguageStations)
+        .filter((row) => isIndexableLanguage(row, minSitemapLanguageStations))
+        .slice(0, capped);
+    },
+    genreCounts(slugs: string[]): Record<string, number> | undefined {
+      if (!completed()) return undefined;
+      const counts: Record<string, number> = {};
+      for (const slug of slugs) {
+        if (Object.hasOwn(counts, slug)) continue;
+        counts[slug] = oneGenre.get(slug)?.count ?? 0;
+      }
+      return counts;
+    },
+    languageCounts(slugs: string[]): Record<string, number> | undefined {
+      if (!completed()) return undefined;
+      const counts: Record<string, number> = {};
+      for (const slug of slugs) {
+        if (Object.hasOwn(counts, slug)) continue;
+        counts[slug] = oneLanguage.get(slug)?.count ?? 0;
+      }
+      return counts;
     },
     relatedStations(address: string, genreSlugs: string[], countryCode?: string, limit = 8): NostrEvent[] {
       if (!completed()) return [];
@@ -324,18 +348,33 @@ export function openDirectoryIndex(
           if (results.length >= limit) break;
         }
       }
+      if (results.length === 0) {
+        for (const row of fallbackRelatedStations.all(address, limit)) {
+          if (seen.has(row.address)) continue;
+          seen.add(row.address);
+          results.push(JSON.parse(row.json) as NostrEvent);
+          if (results.length >= limit) break;
+        }
+      }
       return results;
     },
     async genres(page: number, query: string) {
       if (!completed()) return unavailable;
       const filter = query.toLowerCase().normalize("NFC");
       return db.transaction(() => {
-        const total = filter === "" ? allGenreCount.get()!.total : genreCount.get(filter)!.total;
+        if (filter === "") {
+          const allIndexable = indexableGenreCandidates
+            .all(minSitemapGenreStations)
+            .filter((row) => isIndexableGenre(row, minSitemapGenreStations));
+          const total = allIndexable.length;
+          if (!Number.isSafeInteger(page) || page < 1 || page > Math.max(1, Math.ceil(total / GENRE_INDEX_PAGE_SIZE))) return missing;
+          const offset = (page - 1) * GENRE_INDEX_PAGE_SIZE;
+          return found({ genres: allIndexable.slice(offset, offset + GENRE_INDEX_PAGE_SIZE), total, page, query });
+        }
+        const total = genreCount.get(filter)!.total;
         if (!Number.isSafeInteger(page) || page < 1 || page > Math.max(1, Math.ceil(total / GENRE_INDEX_PAGE_SIZE))) return missing;
         const offset = (page - 1) * GENRE_INDEX_PAGE_SIZE;
-        const genres = filter === ""
-          ? allListedGenres.all(GENRE_INDEX_PAGE_SIZE, offset)
-          : listedGenres.all(filter, GENRE_INDEX_PAGE_SIZE, offset);
+        const genres = listedGenres.all(filter, GENRE_INDEX_PAGE_SIZE, offset);
         return found({ genres, total, page, query });
       })();
     },
@@ -382,6 +421,15 @@ export function openDirectoryIndex(
       if (!completed()) return unavailable;
       const filter = query.toLowerCase().normalize("NFC");
       return db.transaction(() => {
+        if (filter === "") {
+          const allIndexable = indexableLanguageCandidates
+            .all(minSitemapLanguageStations)
+            .filter((row) => isIndexableLanguage(row, minSitemapLanguageStations));
+          const total = allIndexable.length;
+          if (!Number.isSafeInteger(page) || page < 1 || page > Math.max(1, Math.ceil(total / TAXONOMY_INDEX_PAGE_SIZE))) return missing;
+          const offset = (page - 1) * TAXONOMY_INDEX_PAGE_SIZE;
+          return found({ languages: allIndexable.slice(offset, offset + TAXONOMY_INDEX_PAGE_SIZE), total, page, query });
+        }
         const total = languageCount.get(filter)!.total;
         if (!Number.isSafeInteger(page) || page < 1 || page > Math.max(1, Math.ceil(total / TAXONOMY_INDEX_PAGE_SIZE))) return missing;
         const languages = listedLanguages.all(filter, TAXONOMY_INDEX_PAGE_SIZE, (page - 1) * TAXONOMY_INDEX_PAGE_SIZE);
